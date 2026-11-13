@@ -4,10 +4,10 @@ title: Хранилище SQLite — DDL, транзакции, doc, событ�
 wave: 1
 stage: 1
 lane: store
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T01]
 files: [hep/store.py, tests/test_store.py]
 verify: pytest -q tests/test_store.py

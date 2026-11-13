@@ -4,10 +4,10 @@ title: Каркас репозитория и контракты в коде
 wave: 0
 stage: 1
 lane: foundation
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: []
 files: [requirements.txt, .gitignore, .env.example, pytest.ini, hep/__init__.py, hep/config.py, hep/errors.py, hep/clock.py, hep/store.py, hep/slots.py, hep/templates.py, hep/drafts.py, hep/moderation.py, hep/stoplist.txt, hep/haatpay.py, hep/setup.py, hep/core/__init__.py, hep/core/_task.py, hep/core/deadlines.py, hep/core/mandate.py, hep/core/create.py, hep/core/lifecycle.py, hep/core/review.py, hep/core/timers.py, hep/core/events.py, hep/core/views.py, hep/core/executors.py, hep/core/dispatch.py, hep/mcp_server.py, hep/mcp_tools/__init__.py, hep/mcp_tools/common.py, hep/mcp_tools/human.py, hep/mcp_tools/tasks.py, hep/mcp_tools/templates.py, hep/mcp_tools/mandate.py, hep/cli/__init__.py, hep/cli/__main__.py, hep/cli/commands/__init__.py, hep/bot/__init__.py, hep/bot/__main__.py, hep/bot/adapter.py, hep/bot/telegram.py, hep/bot/app.py, hep/bot/dialog.py, hep/bot/slot_ui/__init__.py, hep/bot/executor.py, hep/bot/principal.py, hep/bot/dispatcher.py, hep/bot/notify.py, tests/__init__.py, tests/conftest.py, tests/test_scaffold.py, tests/test_trust_boundary.py]
 verify: pytest -q tests/test_scaffold.py tests/test_trust_boundary.py
