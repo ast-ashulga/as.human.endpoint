@@ -12,10 +12,17 @@ from hep.config import REPO_ROOT
 FORBIDDEN_WORDS = ["approve", "verify", "block", "grant", "resolve", "topup"]
 
 
+HEP_KEYS = ["HEP_AGENT_ID", "HEP_DISPATCHERS", "HEP_DRAFT_REWARD", "HEP_FEE_PCT", "HEP_GEO_LENIENT",
+            "HEP_PRINCIPAL_TG", "HEP_TG_TOKEN", "HEP_TZ"]
+
+
 def _env(data_dir: Path, **extra) -> dict:
+    """Окружение подпроцесса без влияния .env: load_config дополняет только незаданные ключи,
+    поэтому каждый HEP_* задан явно (пустая строка = не задано)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("HEP_")}
+    env.update({k: "" for k in HEP_KEYS})
     env["HEP_DATA"] = str(data_dir)
-    env["HEP_TG_TOKEN"] = ""          # пустое значение: .env не подставит токен
+    env["HEP_MANDATE"] = "mnd_demo"
     env.update(extra)
     return env
 
