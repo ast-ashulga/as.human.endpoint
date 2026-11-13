@@ -348,3 +348,109 @@ def test_trust_boundary_files_clean():
     root = Path(__file__).resolve().parent.parent / "hep"
     for p in [root / "mcp_server.py", *(root / "mcp_tools").glob("*.py")]:
         assert not re.search(r"dispatch\b", p.read_text(encoding="utf-8").replace("dispatcher", "")), p
+
+
+# ---------- get_task: wait_seconds / include_photos (in-process, handler через run_tool) ----------
+
+def _tool_call(cfg, name, args):
+    """Handler напрямую через run_tool (своё соединение на вызов, как на сервере); HEP_DATA выставляет фикстура cfg."""
+    from hep.mcp_server import run_tool
+    return run_tool({t.name: t for t in TOOLS}, name, args, ToolCtx(agent_id="test", cfg=cfg))
+
+
+def _new_task(cfg, key="w1"):
+    r = _tool_call(cfg, "human", {"template": REF, "input": INPUT, "idempotency_key": key})
+    assert not r.is_error, r.content
+    return body(r)["task_id"]
+
+
+def test_get_task_schema_has_wait_and_photos():
+    schema = {t.name: t for t in TOOLS}["get_task"].input_schema
+    assert schema["properties"]["wait_seconds"] == {
+        "type": "integer", "minimum": 0, "maximum": 55, "default": 0,
+        "description": schema["properties"]["wait_seconds"]["description"]}
+    assert schema["properties"]["include_photos"]["type"] == "boolean"
+    assert schema["properties"]["include_photos"]["default"] is False
+    assert schema["required"] == ["task_id"]
+
+
+def test_get_task_wait_zero_is_unchanged(env, cfg):
+    tid = _new_task(cfg)
+    plain = body(_tool_call(cfg, "get_task", {"task_id": tid}))
+    zero = body(_tool_call(cfg, "get_task", {"task_id": tid, "wait_seconds": 0}))
+    assert plain == zero and plain["state"] == "offered"
+
+
+def test_get_task_wait_returns_early_on_change(env, cfg):
+    import threading
+    import time
+    from hep import store as store_mod
+    tid = _new_task(cfg)
+
+    def transition():
+        time.sleep(0.4)
+        c = store_mod.connect(cfg.db_path)
+        try:
+            take(c, executor_id="tg1", task_id=tid, cfg=cfg)
+        finally:
+            c.close()
+
+    t = threading.Thread(target=transition)
+    t.start()
+    started = time.monotonic()
+    r = _tool_call(cfg, "get_task", {"task_id": tid, "wait_seconds": 10})
+    elapsed = time.monotonic() - started
+    t.join()
+    assert not r.is_error, r.content
+    assert body(r)["state"] == "accepted"
+    assert elapsed < 4
+
+
+def test_get_task_wait_timeout_returns_unchanged(env, cfg):
+    import time
+    tid = _new_task(cfg)
+    started = time.monotonic()
+    r = _tool_call(cfg, "get_task", {"task_id": tid, "wait_seconds": 1})
+    elapsed = time.monotonic() - started
+    assert not r.is_error, r.content
+    assert body(r)["state"] == "offered"
+    assert 0.8 <= elapsed < 3
+
+
+def test_get_task_wait_terminal_state_returns_at_once(env, cfg):
+    import time
+    tid = _new_task(cfg)
+    assert not _tool_call(cfg, "cancel_task", {"task_id": tid, "reason": "Не нужно"}).is_error
+    started = time.monotonic()
+    r = _tool_call(cfg, "get_task", {"task_id": tid, "wait_seconds": 30})
+    assert body(r)["state"] == "cancelled"
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.parametrize("bad", [-1, 56, 1.5, "5", True, None, [1]])
+def test_get_task_wait_seconds_invalid_is_bad_input(env, cfg, bad):
+    tid = _new_task(cfg)
+    r = _tool_call(cfg, "get_task", {"task_id": tid, "wait_seconds": bad})
+    assert r.is_error
+    b = body(r)
+    assert b["error"] == "bad_input" and "wait_seconds" in b["message"] and "0–55" in b["message"]
+
+
+def test_get_task_wait_keeps_mandate_scoping(env, cfg):
+    r = _tool_call(cfg, "get_task", {"task_id": "tsk_nope", "wait_seconds": 1})
+    assert r.is_error and body(r)["error"] == "task_not_found"
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_get_task_include_photos_accepted(env, cfg, flag):
+    tid = _new_task(cfg)
+    r = _tool_call(cfg, "get_task", {"task_id": tid, "include_photos": flag})
+    assert not r.is_error, r.content
+    assert body(r)["state"] == "offered"
+    assert [c.type for c in r.content] == ["text"]       # фото в этапе 1 нет
+
+
+def test_get_task_include_photos_must_be_boolean(env, cfg):
+    tid = _new_task(cfg)
+    r = _tool_call(cfg, "get_task", {"task_id": tid, "include_photos": "yes"})
+    assert r.is_error and body(r)["error"] == "bad_input"

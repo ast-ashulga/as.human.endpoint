@@ -28,16 +28,27 @@ EX = "tg1"
 URL_OK = "https://git.example/shop/pull/42#merged"
 
 
+MODULES = ("hep.bot.dialog", "hep.bot.executor", "hep.bot.notify")
+
+
 @pytest.fixture(autouse=True)
 def handlers(monkeypatch):
-    """Чистые реестры и свежий импорт dialog: к моменту этого файла test_bot_app уже мог первым импортировать
-    dialog, пока реестры были подменены (регистрации потерялись). R1: deliver_pending — заглушка T12."""
+    """Чистые реестры и свежий импорт модулей-обработчиков (как в test_offers). Все три модуля сбрасываются разом и
+    импортируются один раз (notify тянет executor, а тот dialog): второй импорт зарегистрировал бы кнопки дважды.
+    По окончании sys.modules и атрибуты пакета возвращаются к прежнему состоянию (monkeypatch: было — вернуть,
+    не было — убрать). R1: deliver_pending — заглушка T12."""
+    import hep.bot
     for name in ("COMMANDS", "CALLBACKS", "AWAITING", "RENDERERS"):
         monkeypatch.setattr(app, name, {})
     monkeypatch.setattr(app, "HANDLER_MODULES", [])
-    import hep.bot.notify as notify
+    for name in MODULES:
+        short = name.rsplit(".", 1)[1]
+        monkeypatch.setitem(sys.modules, name, None)       # запомнить прежнее значение для отката
+        del sys.modules[name]
+        monkeypatch.setattr(hep.bot, short, None, raising=False)
+        delattr(hep.bot, short)
+    import hep.bot.notify as notify                        # заодно импортирует executor и dialog
     monkeypatch.setattr(notify, "deliver_pending", lambda bot: 0)
-    sys.modules.pop("hep.bot.dialog", None)          # свежий импорт регистрирует кнопки в подменённые реестры
     import hep.bot.dialog as dialog
     return dialog
 

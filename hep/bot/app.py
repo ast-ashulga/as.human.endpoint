@@ -168,14 +168,19 @@ class Bot:
         self._load_handlers()
 
     def _load_handlers(self) -> None:
-        """Импортирует модули-обработчики. Нет модуля или он ещё заглушка (NotImplementedError при импорте) —
-        предупреждение, частичные регистрации откатываются. Конфликт ключей (ValueError) — не глотается."""
+        """Импортирует модули-обработчики. Нет самого модуля (или его родительского пакета) либо он ещё заглушка
+        (NotImplementedError при импорте) — предупреждение, частичные регистрации откатываются. Конфликт ключей
+        (ValueError) и любая другая ошибка импорта внутри модуля (в т. ч. ModuleNotFoundError чужого модуля) не
+        глотаются: сломанный обработчик не должен молча пропадать."""
         registries = (COMMANDS, CALLBACKS, AWAITING, RENDERERS)
         for name in HANDLER_MODULES:
             snapshot = [dict(r) for r in registries]
             try:
                 import_module(name)
-            except (ImportError, NotImplementedError) as e:
+            except (ModuleNotFoundError, NotImplementedError) as e:
+                if isinstance(e, ModuleNotFoundError) and not (
+                        e.name is not None and (name == e.name or name.startswith(e.name + "."))):
+                    raise
                 for registry, saved in zip(registries, snapshot):
                     registry.clear()
                     registry.update(saved)

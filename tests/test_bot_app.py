@@ -354,6 +354,28 @@ def test_handler_modules_missing_or_not_implemented_only_warn(adapter, cfg, conn
     app.Bot(adapter, cfg, conn)                            # повторный запуск не даёт «дубль»
 
 
+@pytest.mark.parametrize("exc", [
+    ModuleNotFoundError("No module named 'other_dep'", name="other_dep"),    # handler сам импортирует то, чего нет
+    ImportError("cannot import name 'x' from 'y'"),                           # обычная ошибка импорта внутри модуля
+])
+def test_handler_import_error_inside_module_propagates(adapter, cfg, conn, monkeypatch, exc):
+    def broken(module):
+        raise exc
+
+    _fake_module(monkeypatch, "t10_broken", broken)
+    monkeypatch.setattr(app, "HANDLER_MODULES", ["t10_broken"])
+    with pytest.raises(ImportError) as info:
+        app.Bot(adapter, cfg, conn)
+    assert info.value is exc
+
+
+def test_handler_missing_parent_package_only_warns(adapter, cfg, conn, monkeypatch, caplog):
+    monkeypatch.setattr(app, "HANDLER_MODULES", ["t10_no_such_pkg.handler"])
+    with caplog.at_level(logging.WARNING, logger="hep.bot"):
+        app.Bot(adapter, cfg, conn)
+    assert "t10_no_such_pkg.handler" in caplog.text
+
+
 def test_handler_modules_register_and_conflict_is_fatal(adapter, cfg, conn, monkeypatch):
     _fake_module(monkeypatch, "t10_ok", lambda m: app.command("one")(lambda ctx: None))
     monkeypatch.setattr(app, "HANDLER_MODULES", ["t10_ok"])
