@@ -1,0 +1,79 @@
+# Пример #0.1a: человек проверяет в браузере фичу, которую написал ИИ-агент.
+hep: "0.0"
+id: hep.dev/ui_test
+name: ui_test
+version: 0.0.1
+title: Ручная проверка UI в браузере
+description: >-
+  Человек открывает сборку в браузере, проходит шаги проверки по чек-листу,
+  отмечает каждый как работающий или нет, ставит общий вердикт и прикладывает
+  скриншоты. Вызывайте после того, как написали фичу и автотесты прошли, а
+  нужна проверка глазами: вёрстка, удобство, сценарий целиком.
+
+input:
+  type: object
+  additionalProperties: false
+  required: [url, feature, steps]
+  properties:
+    url: {type: string, pattern: "^https?://", description: Где открыть сборку (preview, staging, localhost)}
+    feature: {type: string, minLength: 5, maxLength: 300, description: Что за фича, одной фразой}
+    steps:
+      type: array
+      minItems: 1
+      maxItems: 20
+      items: {type: string, minLength: 3, maxLength: 300}
+      description: Шаги проверки; каждый человек отметит «работает / не работает»
+    mr_url: {type: string, pattern: "^https?://", description: Ссылка на MR/PR (необязательно)}
+    notes: {type: string, maxLength: 1000, description: Логины, тестовые данные, что важно (необязательно)}
+
+brief: >-
+  Проверьте фичу «{feature}». Откройте {url} и пройдите шаги по списку. {notes}
+
+result:
+  - name: steps
+    type: checklist
+    prompt: Пройдите шаги и отметьте каждый.
+    items_from: steps
+  - name: verdict
+    type: choice
+    prompt: Общий вердикт по фиче?
+    options:
+      - {value: pass, label: "✅ Можно мержить"}
+      - {value: fail, label: "❌ Нужна доработка"}
+  - name: screenshots
+    type: photo
+    prompt: Приложите скриншоты (до 10), особенно проблемных мест. Если не нужно — «Пропустить».
+    min: 0
+    max: 10
+    optional: true
+  - name: notes
+    type: text
+    prompt: Что не так и как воспроизвести? (от 20 символов)
+    min_len: 20
+    when: {verdict: fail}
+  - name: comment
+    type: text
+    prompt: Комментарий для агента (необязательно).
+    optional: true
+    when: {verdict: pass}
+
+reward: {currency: HAT, model: fixed, amount: 30}
+
+sla:
+  accept_within: P1D
+  complete_within: PT12H
+  review_within: P1D
+
+requires:
+  skills: [dev.qa]
+
+evidence: {level: L0}
+
+safety:
+  risk_class: R0
+  executor_may_abort: true
+  prohibited:
+    - проверка на боевых данных клиентов
+    - ввод реальных платёжных данных
+
+redo_limit: 1

@@ -1,0 +1,65 @@
+# Пример #0.1b: финальное код-ревью и мерж MR человеком.
+hep: "0.0"
+id: hep.dev/review_merge
+name: review_merge
+version: 0.0.1
+title: Финальное код-ревью и мерж MR
+description: >-
+  Человек читает MR/PR, который подготовил ИИ-агент, и принимает решение:
+  мержит сам или возвращает с замечаниями. Мерж — личное действие человека,
+  он отвечает за то, что попало в основную ветку. Вызывайте последним шагом,
+  когда фича готова и (по возможности) прошла ui_test.
+
+input:
+  type: object
+  additionalProperties: false
+  required: [mr_url, title, summary]
+  properties:
+    mr_url: {type: string, pattern: "^https?://", description: Ссылка на MR/PR}
+    title: {type: string, minLength: 5, maxLength: 200}
+    summary: {type: string, minLength: 20, maxLength: 3000, description: Что сделано и почему; на что смотреть в первую очередь}
+    checks: {type: string, maxLength: 500, description: "Статус CI и автотестов, ссылка на ui_test (необязательно)"}
+
+brief: >-
+  Ревью и мерж: «{title}». MR: {mr_url}. {summary} {checks}
+
+result:
+  - name: decision
+    type: choice
+    prompt: Ваше решение по MR?
+    options:
+      - {value: merged, label: "✅ Смержил"}
+      - {value: changes, label: "✏️ Нужны правки"}
+      - {value: rejected, label: "⛔ Отклоняю"}
+  - name: merge_url
+    type: url
+    prompt: Пришлите ссылку на merge-коммит или смерженный MR.
+    when: {decision: merged}
+  - name: comments
+    type: text
+    prompt: Что поправить? Пишите по пунктам (от 20 символов).
+    min_len: 20
+    when: {decision: changes}
+  - name: reason
+    type: text
+    prompt: Почему отклоняете? (от 20 символов)
+    min_len: 20
+    when: {decision: rejected}
+
+reward: {currency: HAT, model: fixed, amount: 20}
+
+sla:
+  accept_within: P1D
+  complete_within: P1D
+  review_within: P1D
+
+requires:
+  skills: [dev.review]
+
+evidence: {level: L0}
+
+safety:
+  risk_class: R0
+  executor_may_abort: true
+
+redo_limit: 0

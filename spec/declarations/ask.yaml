@@ -1,0 +1,57 @@
+# Универсальная функция: агент сам описывает, что вернуть, набором слотов.
+hep: "0.0"
+id: hep.core/ask
+name: ask
+version: 0.0.1
+title: Произвольная задача для человека
+description: >-
+  Самый общий вызов: агент пишет задание обычным языком и перечисляет слоты
+  результата (text, photo, location, choice, checklist, url). Вызывайте, когда
+  подходящей специальной функции нет. Награду назначает агент в пределах
+  reward.min..reward.max. Если задачу нельзя описать слотами и проверить —
+  это не задача для HEP.
+
+input:
+  type: object
+  additionalProperties: false
+  required: [task, slots, reward]
+  properties:
+    task: {type: string, minLength: 20, maxLength: 2000, description: Задание человеку обычным языком}
+    slots:
+      type: array
+      minItems: 1
+      maxItems: 10
+      description: "Что вернуть. Формат слота — как в декларациях: {name, type, prompt, ...}"
+      items: {type: object, required: [name, type, prompt]}
+    reward: {type: number, minimum: 1, maximum: 500, description: Награда в хаатиках}
+    place:
+      type: object
+      required: [lat, lon]
+      properties:
+        name: {type: string}
+        lat: {type: number}
+        lon: {type: number}
+        radius_m: {type: number}
+      description: Место, если оно важно (для слотов location с near.from = place)
+
+brief: "Задание: {task}"
+
+result: {from_input: slots}
+
+reward: {currency: HAT, model: offer, min: 1, max: 500}
+
+sla:
+  accept_within: P2D
+  complete_within: P2D
+  review_within: P1D
+
+evidence: {level: L0}
+
+safety:
+  risk_class: R1
+  executor_may_abort: true
+  prohibited:
+    - любые действия, нарушающие закон или правила площадок
+    - сбор персональных данных третьих лиц
+
+redo_limit: 1
