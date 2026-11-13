@@ -1,0 +1,695 @@
+# Контракты кода HEP 0.0
+
+_Единый источник интерфейсов для параллельной работы агентов. Модель предметной области — в [docs/protocol.md](../protocol.md); здесь — как она ложится на код._
+
+**Правило:** контракт меняет только оркестратор (см. [README.md](README.md#роли)). Исполнитель, которому не хватает функции или поля, не добавляет их в чужой файл, а пишет в свой журнал `docs/plan/journal/<id>.md` «нужно изменение контракта: …» и отвечает оркестратору «ЗАБЛОКИРОВАНО <id>: …».
+
+## 1. Раскладка и владение файлами
+
+Раскладка уточняет `docs/implementation-plan.md#раскладка-репозитория`: `core.py`, `mcp_server.py`, `cli.py` разбиты на пакеты, чтобы параллельные задачи не правили один файл. Карточка задачи перечисляет свои файлы в `files:`; чужие файлы не трогать.
+
+```
+hep/
+├── __init__.py
+├── config.py            ← настройки из окружения и .env (T01, заморожен)
+├── errors.py            ← HepError и коды ошибок (T01, заморожен)
+├── clock.py             ← now(), ISO-время, длительности, заморозка часов в тестах (T01, заморожен)
+├── store.py             ← SQLite: DDL, соединение, транзакции, doc, события и доставка, id
+├── slots.py             ← чистые функции: слоты, when, подстановка, гео, проверка значений
+├── templates.py         ← база шаблонов: проверка содержимого, загрузка, ссылки, каталог, статистика
+├── drafts.py            ← описание на месте → черновик: хэш, дубль, имя, оценка, песочница
+├── moderation.py        ← стоп-лист и очистка подстановок
+├── stoplist.txt         ← данные стоп-листа
+├── haatpay.py           ← ХаатПэй
+├── setup.py             ← init, seed_walks
+├── core/
+│   ├── __init__.py      ← фасад: реэкспорт публичных функций (кроме dispatch)
+│   ├── _task.py         ← задача: загрузка, переход состояния, история, закрытие с деньгами (T06, заморожен)
+│   ├── deadlines.py     ← чистая арифметика сроков (T06, заморожен)
+│   ├── mandate.py       ← проверки мандата, ledger, get_mandate
+│   ├── create.py        ← human()
+│   ├── lifecycle.py     ← take, hide, abort, submit, cancel, переназначение, истечение
+│   ├── review.py        ← accept, redo, dispute, resolve, автоприёмка, выплата/возврат
+│   ├── timers.py        ← sweep и ленивые таймеры
+│   ├── events.py        ← emit и получатели
+│   ├── views.py         ← представления задачи, списка, мандата
+│   ├── executors.py     ← регистрация исполнителя, навыки, псевдоним, роли
+│   └── dispatch.py      ← действия диспетчера (импортирует только бот!)
+├── mcp_server.py        ← python -m hep.mcp_server: Server, list_tools, call_tool
+├── mcp_tools/
+│   ├── __init__.py      ← реестр TOOLS
+│   ├── common.py        ← ответы, ошибки, разбор template
+│   ├── human.py         ← human
+│   ├── tasks.py         ← get_task, list_tasks, review_task, cancel_task
+│   ├── templates.py     ← find_templates, get_template, add_template, fork_template
+│   └── mandate.py       ← get_mandate
+├── cli/
+│   ├── __init__.py
+│   ├── __main__.py      ← python -m hep.cli: argparse, реестр команд
+│   └── commands/        ← по модулю на группу команд, у каждого register(subparsers)
+└── bot/
+    ├── __init__.py
+    ├── __main__.py      ← python -m hep.bot (то же, что hep.cli bot)
+    ├── adapter.py       ← протокол чата, входящие события, FakeAdapter
+    ├── telegram.py      ← TelegramAdapter (urllib, long polling, разбор апдейтов)
+    ├── app.py           ← цикл, маршрутизатор, контекст, ожидание текста
+    ├── dialog.py        ← движок диалога по слотам
+    ├── slot_ui/         ← по модулю на тип слота: text, url, choice, checklist, photo, location
+    ├── executor.py      ← /start /help /tasks /my /wallet /abort, предложение, Взять/Скрыть
+    ├── principal.py     ← приёмка принципалом, /review
+    ├── dispatcher.py    ← команды и кнопки диспетчера
+    └── notify.py        ← доставка событий и реестр рендереров
+tests/                   ← по файлу на задачу: tests/test_<что>.py
+examples/                ← mcp.json для Cursor, плейбук агента (T70)
+```
+
+**Заморожено** после своей задачи: `config.py`, `errors.py`, `clock.py`, `core/_task.py`, `core/deadlines.py`, сигнатуры в разделах 4–9. Менять — только через оркестратора.
+
+## 2. Общие правила кода
+
+- Python 3.10+, зависимости только `mcp`, `jsonschema`, `pyyaml`, `pytest`. Без ORM, без async (кроме `mcp_server.py`).
+- Все времена — `datetime` с `tzinfo=UTC` внутри, строки ISO 8601 с `+00:00` в базе и ответах. Текущее время — **только** `hep.clock.now()`: никогда `datetime.now()` напрямую.
+- Все суммы — `int` хаатиков. `float` для денег запрещён.
+- Ошибки предметной области — только `raise HepError(code, message_ru, details)`. Сообщения — по-русски.
+- JSON в базе: `json.dumps(obj, ensure_ascii=False, sort_keys=True)`.
+- **Транзакции.** Публичные функции `hep.core.*` и `hep.core.dispatch.*` сами открывают транзакцию: `with store.tx(conn): …`. Функции нижнего уровня (`store.*` кроме `tx`, `templates.*`, `drafts.*`, `haatpay.*`, `core.events.emit`, `core._task.*`) **не** открывают транзакцию и ожидают, что вызваны внутри неё. Вложенный `store.tx` внутри открытой транзакции не открывает новую (счётчик глубины).
+- Ленивые таймеры: любая публичная функция ядра, которая читает или меняет конкретную задачу, сначала вызывает `timers.apply_due(conn, task_id)` внутри своей транзакции.
+- Граница доверия: `hep.core.dispatch` импортируют только модули `hep/bot/`. В `hep/cli/` и `hep/mcp_tools/` его импорт запрещён; тест `tests/test_trust_boundary.py` (T01) проверяет это по исходникам.
+- Тексты бота — по-русски, сообщения отправляются **без** `parse_mode`: подстановки из `input` всегда простой текст.
+
+## 3. Настройки, ошибки, часы (T01 пишет дословно)
+
+### `hep/config.py`
+
+```python
+from dataclasses import dataclass, field
+from pathlib import Path
+import os
+
+PACKAGE_DIR = Path(__file__).resolve().parent          # .../hep
+REPO_ROOT = PACKAGE_DIR.parent
+
+@dataclass(frozen=True)
+class Config:
+    tg_token: str | None = None
+    dispatchers: tuple[str, ...] = ()        # нормализованы: '@user' → 'user' (lower), 'tg123'/'123' → 'tg123'
+    principal_tg: str | None = None
+    mandate: str = "mnd_demo"
+    fee_pct: int = 10
+    draft_reward_min: int = 1
+    draft_reward_max: int = 100
+    draft_reward_default: int = 10
+    geo_lenient: bool = False                # флаг: по умолчанию выключен
+    tz: str = "Europe/Moscow"
+    data_dir: Path = REPO_ROOT / "data"
+    agent_id: str | None = None
+
+    @property
+    def db_path(self) -> Path: return self.data_dir / "hep.sqlite3"
+    @property
+    def media_dir(self) -> Path: return self.data_dir / "media"
+
+def load_config(env: dict[str, str] | None = None, dotenv: Path | None = REPO_ROOT / ".env") -> Config:
+    """Читает .env (KEY=VALUE, # комментарии; не перекрывает уже заданные переменные), затем env.
+    HEP_DATA: относительный путь считается от REPO_ROOT, а не от cwd.
+    HEP_DRAFT_REWARD: 'min-max:default', по умолчанию '1-100:10'.
+    HEP_GEO_LENIENT: только '1' включает; всё остальное — выключено."""
+```
+
+### `hep/errors.py`
+
+```python
+class HepError(Exception):
+    def __init__(self, code: str, message: str, details: dict | None = None):
+        super().__init__(message); self.code = code; self.message = message; self.details = details or {}
+    def to_dict(self) -> dict:
+        d = {"error": self.code, "message": self.message}
+        if self.details: d["details"] = self.details
+        return d
+
+# Коды для агента (docs/agent-interface.md#ошибки) — полный список:
+AGENT_CODES = {
+    "bad_input", "input_rejected", "bad_template", "template_rejected", "template_not_found",
+    "template_deprecated", "template_blocked", "risk_not_allowed", "bad_reward", "not_eligible",
+    "idempotency_conflict", "no_mandate", "mandate_revoked", "mandate_expired", "agent_mismatch",
+    "template_denied", "drafts_denied", "over_limit", "no_budget", "insufficient_funds",
+    "task_not_found", "nothing_to_review", "redo_limit", "too_late", "not_implemented",
+}
+# Внутренние коды (бот, ХаатПэй); агенту не показываются как есть:
+INTERNAL_CODES = {
+    "task_unavailable",   # задание уже взято/закрыто — «Задание уже недоступно»
+    "executor_busy",      # у исполнителя уже есть задание в работе
+    "forbidden",          # действие не по роли
+    "bad_result",         # результат не прошёл проверку слотов при submit
+    "bad_amount", "bad_state",   # ХаатПэй
+}
+```
+
+### `hep/clock.py`
+
+```python
+from datetime import datetime, timedelta, timezone
+UTC = timezone.utc
+_frozen: datetime | None = None
+
+def now() -> datetime: ...                 # _frozen или datetime.now(UTC)
+def freeze(dt: datetime | None) -> None: ...   # только для тестов
+def advance(delta: timedelta) -> None: ...      # только для тестов; требует freeze
+def iso(dt: datetime) -> str: ...          # '2026-11-13T09:00:00+00:00', без микросекунд
+def parse_iso(s: str) -> datetime: ...
+def parse_duration(s: str) -> timedelta:   # 'PT12H', 'P1DT2H30M', 'PT45S'; иначе ValueError
+    ...
+def fmt_local(dt: datetime, tz: str) -> str: ...   # '14.11 12:00' в часовом поясе бота (zoneinfo)
+```
+
+## 4. Хранилище — `hep/store.py`
+
+### DDL (дословно)
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS template (
+  id          TEXT PRIMARY KEY,          -- 'hep.demo/walk', 'p.demo/ocenka-kapuchino'
+  owner       TEXT NOT NULL,             -- 'platform' или id принципала
+  created_by  TEXT,                      -- агент, создавший черновик
+  parent      TEXT,                      -- для fork (этап 7)
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS template_version (
+  id             TEXT NOT NULL REFERENCES template(id),
+  version        TEXT NOT NULL,
+  content        TEXT NOT NULL,          -- JSON по template.schema.json (неизменяемо)
+  content_hash   TEXT NOT NULL,          -- неизменяемо
+  status         TEXT NOT NULL CHECK (status IN ('draft','verified','deprecated','blocked')),
+  screened       INTEGER NOT NULL DEFAULT 0,
+  blocked_reason TEXT,
+  visibility     TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public')),
+  assessed       TEXT NOT NULL,          -- JSON {risk, evidence, skills, reward}
+  successor      TEXT,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (id, version)
+);
+CREATE INDEX IF NOT EXISTS ix_tv_hash ON template_version (content_hash);
+
+CREATE TABLE IF NOT EXISTS task (
+  id              TEXT PRIMARY KEY,      -- 'tsk_…'
+  state           TEXT NOT NULL CHECK (state IN ('pending','offered','accepted','submitted','settled',
+                                                 'disputed','refunded','rejected','cancelled','expired')),
+  mandate_id      TEXT NOT NULL,
+  principal_id    TEXT NOT NULL,
+  agent_id        TEXT NOT NULL,
+  template_ref    TEXT NOT NULL,         -- всегда 'id@version'
+  executor_id     TEXT,                  -- 'tg<chat_id>'
+  route_to        TEXT,                  -- как передал агент: '@user' или 'tg123'
+  parent_task     TEXT,
+  reward          INTEGER NOT NULL,
+  deal_id         TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash    TEXT NOT NULL,         -- для idempotency_conflict
+  created_at      TEXT NOT NULL,
+  offered_at      TEXT,
+  deadline_at     TEXT NOT NULL,
+  work_by         TEXT NOT NULL,
+  accept_by       TEXT,
+  complete_by     TEXT,
+  review_by       TEXT,
+  submitted_at    TEXT,                  -- последняя сдача
+  ever_submitted  INTEGER NOT NULL DEFAULT 0,
+  redo_count      INTEGER NOT NULL DEFAULT 0,
+  reassign_count  INTEGER NOT NULL DEFAULT 0,
+  decided_by      TEXT CHECK (decided_by IS NULL OR decided_by IN ('agent','principal','auto','dispatcher')),
+  input           TEXT NOT NULL DEFAULT '{}',   -- JSON
+  rendered        TEXT NOT NULL,                -- JSON {brief, items:{slot:[…]}, near:{slot:{lat,lon,radius_m,strict}}}
+  terms           TEXT NOT NULL,                -- JSON {risk, evidence, skills, offered_to, lenient, net_to_executor}
+  result          TEXT,                         -- JSON {slot_name: value}; фото — с внутренним полем path
+  history         TEXT NOT NULL DEFAULT '[]',   -- JSON [{state, at, actor, note}]
+  aborts          TEXT NOT NULL DEFAULT '[]',   -- JSON [{executor_id, alias, reason, at}]
+  excluded        TEXT NOT NULL DEFAULT '[]',   -- JSON [executor_id] — отказались или скрыли
+  extra           TEXT NOT NULL DEFAULT '{}',   -- JSON: rejection, dispute, payout, last_comment
+  updated_at      TEXT NOT NULL,
+  UNIQUE (mandate_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS ix_task_accept   ON task (state, accept_by);
+CREATE INDEX IF NOT EXISTS ix_task_complete ON task (state, complete_by);
+CREATE INDEX IF NOT EXISTS ix_task_review   ON task (state, review_by);
+CREATE INDEX IF NOT EXISTS ix_task_deadline ON task (state, deadline_at);
+CREATE INDEX IF NOT EXISTS ix_task_mandate  ON task (mandate_id, created_at);
+CREATE INDEX IF NOT EXISTS ix_task_executor ON task (executor_id, state);
+
+CREATE TABLE IF NOT EXISTS doc (
+  kind TEXT NOT NULL,   -- mandate, executor, dialog, deal, payment, payout, refund, receipt
+  id   TEXT NOT NULL,
+  data TEXT NOT NULL,   -- JSON
+  PRIMARY KEY (kind, id)
+);
+
+CREATE TABLE IF NOT EXISTS entries (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  txn        TEXT NOT NULL,      -- id операции ХаатПэй: pay_…, po_…, rf_…, mint_…
+  account    TEXT NOT NULL,      -- principal:<id>, executor:<id>, deal:<id>, fee:haat, emission
+  amount     INTEGER NOT NULL,   -- целые ħ; ноги одной txn в сумме 0
+  memo       TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_entries_account ON entries (account);
+
+CREATE TABLE IF NOT EXISTS events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind       TEXT NOT NULL,
+  task_id    TEXT,
+  data       TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS event_delivery (
+  event_id     INTEGER NOT NULL REFERENCES events(id),
+  recipient    TEXT NOT NULL,     -- 'tg<chat_id>'
+  delivered_at TEXT,
+  PRIMARY KEY (event_id, recipient)
+);
+CREATE INDEX IF NOT EXISTS ix_delivery_pending ON event_delivery (delivered_at, event_id);
+```
+
+Колонки `task` сверх перечисленных в `implementation-plan.md` (`principal_id`, `agent_id`, `request_hash`, `offered_at`, `submitted_at`, `ever_submitted`, `rendered`, `terms`, `aborts`, `excluded`, `extra`, `updated_at`) — детали реализации; T70 переносит их в документ.
+
+### API
+
+```python
+import sqlite3
+from contextlib import contextmanager
+
+def connect(path=None) -> sqlite3.Connection:
+    """path по умолчанию — load_config().db_path; создаёт каталог; isolation_level=None;
+    row_factory=sqlite3.Row; busy_timeout 5000; применяет DDL (идемпотентно)."""
+
+@contextmanager
+def tx(conn):  """BEGIN IMMEDIATE … COMMIT / ROLLBACK при исключении. Вложенный вызов — без новой транзакции."""
+
+def new_id(prefix: str) -> str:            # f"{prefix}_{secrets.token_hex(5)}"  → 'tsk_3f2a9c1b0d'
+def dumps(obj) -> str; def loads(s: str | None)
+
+def meta_get(conn, key, default=None) -> str | None
+def meta_set(conn, key, value) -> None
+
+def doc_get(conn, kind, id) -> dict | None
+def doc_put(conn, kind, id, data: dict) -> None          # upsert
+def doc_list(conn, kind) -> list[dict]
+
+def event_insert(conn, kind, task_id, data: dict, recipients: list[str]) -> int
+    """Вставка в events + по строке event_delivery на каждого получателя (без дублей). Возвращает id."""
+def pending_deliveries(conn, limit=100) -> list[dict]
+    """[{event_id, recipient, kind, task_id, data, created_at}] где delivered_at IS NULL, по event_id."""
+def mark_delivered(conn, event_id, recipient) -> None
+```
+
+## 5. Чистые модули
+
+### `hep/slots.py` (без базы, без времени, кроме переданного)
+
+```python
+SLOT_TYPES = ("text", "photo", "location", "choice", "checklist", "url")
+
+class SlotError(Exception):
+    """Ошибка значения слота; .message — готовый текст для человека по-русски."""
+
+def get_path(obj: dict, path: str):           # 'place.name' → obj['place']['name']; нет — KeyError
+def render(template_content: dict, input: dict) -> dict:
+    """{brief, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
+    {путь} в brief заменяется clean(str(значение)); отсутствующее необязательное поле → ''.
+    Несколько пробелов подряд схлопываются. items берутся из items или get_path(input, items_from).
+    near: из near.from (путь к {lat, lon, radius_m?}) или near.lat/lon; radius_m из near или из объекта; strict по умолчанию False."""
+def clean(value: str) -> str:                 # убрать управляющие символы, обрезать до 1000; см. moderation.clean_substitution
+def active_slots(slots: list[dict], answers: dict) -> list[dict]:
+    """Слоты, у которых when нет или выполнен по уже данным ответам. Порядок шаблона."""
+def haversine_m(lat1, lon1, lat2, lon2) -> int
+def derive_evidence(slots: list[dict]) -> str:  # 'L1', если есть location с near.strict == True, иначе 'L0'
+def check_value(slot: dict, value, *, rendered: dict, lenient: bool = False):
+    """Проверить одно значение слота в форме result (см. protocol.md#слоты); вернуть нормализованное или SlotError.
+    location: value {lat, lon, at, live}; дополняет distance_m, within; strict и не lenient и не within → SlotError
+      «Вы в 3,2 км от места, нужно не дальше 1,5 км»; slot.live и not value.live → SlotError.
+    photo: список артефактов; len в [min, max]. text: len(strip) ≥ min_len. url: ^https?://\\S+$.
+    choice: value среди options[].value. checklist: [{item, ok}] — ровно по пунктам rendered.items[slot]."""
+def check_result(template_content: dict, rendered: dict, result: dict, *, lenient: bool = False) -> dict:
+    """Весь результат при submit: все активные необязательные/обязательные слоты, неактивных нет.
+    Ошибка → HepError('bad_result', …, {'slot': name})."""
+```
+
+### `hep/moderation.py`
+
+```python
+def load_stoplist(path=None) -> list[tuple[str, re.Pattern]]   # hep/stoplist.txt: 'категория: регулярка' построчно, # комментарии
+def find_violations(texts: list[str]) -> list[dict]           # [{category, match, text_index}]
+def clean_substitution(value: str) -> str                      # то же, что slots.clean
+def check_rendered(rendered: dict) -> None                     # brief + все items; нарушения → HepError('input_rejected', …, {matches})
+def check_description(inline: dict) -> None                   # title, brief, description, prompts, labels, items → HepError('template_rejected')
+R2_MARKERS: list[re.Pattern]                                   # частное помещение → risk_not_allowed для черновика
+```
+
+## 6. Шаблоны и черновики
+
+### `hep/templates.py`
+
+```python
+SCHEMA_PATH = REPO_ROOT / "spec" / "template.schema.json"
+STARTERS_DIR = REPO_ROOT / "spec" / "templates"
+
+def validate_content(content: dict, *, inline: bool = False) -> None:
+    """jsonschema (весь документ или $defs/inline_template) + семантика:
+    уникальные имена слотов; when ссылается на РАНЕЕ стоящий choice и на его value; items_from/near.from — строка;
+    photo: min ≤ max; сумма sla ≤ 48 ч; reward range: min ≤ default ≤ max.
+    Ошибка → HepError('bad_template', msg, {'path': '/slots/2/when', 'schema': фрагмент})."""
+def content_hash(obj: dict) -> str               # sha256 от json.dumps(sort_keys, ensure_ascii=False, separators=(',',':'))
+def assess_verified(content: dict) -> dict       # {risk: safety.risk_class, evidence: evidence.level, skills: requires.skills or [], reward: content.reward}
+def insert_version(conn, content: dict, *, status: str, visibility: str, owner: str, created_by: str | None,
+                   assessed: dict, content_hash: str, screened: bool = False) -> dict   # создаёт template при необходимости
+def load_starters(conn, directory=STARTERS_DIR) -> list[str]
+    """Каждый *.yaml: validate_content, description ≥ 40 символов (иначе bad_template), вставка verified/public/owner 'platform'.
+    Уже загруженная версия пропускается. Возвращает refs."""
+def parse_ref(ref: str) -> tuple[str, str | None]  # ('hep.demo/walk', '0.0.1' | None); неверный формат → template_not_found
+def get_version(conn, id: str, version: str) -> dict | None   # запись: см. «Запись версии» ниже
+def visible_to(record: dict, principal_id: str) -> bool        # public verified/deprecated или owner == principal_id
+def resolve(conn, ref: str, principal_id: str, *, for_new_task: bool = True) -> dict
+    """Точная версия или последняя доступная (verified выше draft, затем по semver).
+    Невидимая → template_not_found. for_new_task: deprecated → template_deprecated {successor}; blocked → template_blocked {reason}."""
+def set_status(conn, id, version, **fields) -> None            # status, screened, visibility, blocked_reason, successor; updated_at
+def catalog(conn, principal_id, *, tags=None, status=None, slot_types=None, own_only=False, limit=50) -> list[dict]   # T32
+def describe(conn, ref, principal_id) -> dict                                                                       # T32
+def stats(conn, id, version) -> dict                                                                                # T32
+def find_for_mandate(conn, *, agent_id, mandate_id=None, **filters) -> list[dict]   # T32; своя tx; мандат проверяется первым
+def get_for_mandate(conn, *, agent_id, ref, mandate_id=None) -> dict               # T32; своя tx
+```
+`hep.core.find_templates = templates.find_for_mandate`, `hep.core.get_template = templates.get_for_mandate` (фасад реэкспортирует; `hep.core.mandate` импортируется внутри функций, чтобы не было циклического импорта).
+
+**Запись версии** (что возвращают `get_version`/`resolve`):
+`{id, version, ref: 'id@version', content: dict, content_hash, status, screened: bool, blocked_reason, visibility, owner, created_by, parent, assessed: dict, successor}`.
+
+### `hep/drafts.py`
+
+```python
+def resolve_inline(conn, *, principal_id: str, agent_id: str, inline: dict, cfg: Config) -> tuple[dict, bool]:
+    """Описание на месте → (запись версии, created).
+    1) templates.validate_content(inline, inline=True); 2) moderation.check_description(inline);
+    3) hash = templates.content_hash(inline); существующая версия этого принципала с тем же хэшем:
+       blocked → template_blocked {reason}; иначе вернуть (её, False);
+    4) R2_MARKERS → risk_not_allowed; 5) id = f'p.{principal_id}/{slug(title)}' с суффиксом -2, -3 при занятости;
+    6) content = expand(inline) — полный шаблон (см. ниже); insert_version(status='draft', visibility='private', owner=principal_id,
+       created_by=agent_id, assessed={risk:'R1', evidence: slots.derive_evidence, skills: [], reward: sandbox}, content_hash=hash).
+    Событие template.created шлёт вызывающий (core.create)."""
+def slug(title: str) -> str          # транслитерация (таблица в карточке T30), [a-z0-9-], до 40 символов
+def expand(inline: dict, principal_id: str, id: str, cfg: Config) -> dict
+    """{hep:'0.0', id, version:'0.0.1', title, brief, slots, input_schema?, example_input?, description?, tags?,
+        reward:{currency:'HAT', model:'range', min, max, default из cfg}, sla: inline.sla или {PT12H, PT24H, PT12H},
+        evidence:{level}, safety:{risk_class:'R1', executor_may_abort:true, prohibited:[]}, redo_limit: 1}"""
+```
+
+## 7. ХаатПэй — `hep/haatpay.py`
+
+Все функции — внутри транзакции вызывающего. Объекты — как в `docs/haatpay.md`, хранятся в `doc` (`deal`, `payment`, `payout`, `refund`). Суммы в объектах — `{"value": int, "currency": "HAT"}`, `test: true`.
+
+```python
+FEE_ACCOUNT = "fee:haat"; EMISSION = "emission"
+def balance(conn, account: str) -> int
+def history(conn, account: str, limit: int = 10) -> list[dict]          # [{txn, amount, memo, created_at}] новые сверху
+def fee_for(gross: int, pct: int) -> int                                # gross * pct // 100
+def mint(conn, account: str, amount: int, memo: str) -> str             # txn id; emission −amount, account +amount
+def create_payment(conn, *, payer: str, amount: int, description: str, metadata: dict, idem_key: str) -> dict
+    """Открыть сделку и оплатить: payer −amount, deal:<id> +amount. Повтор idem_key → тот же deal.
+    amount < 1 → bad_amount; balance(payer) < amount → insufficient_funds. Событие pay.deal.opened."""
+def create_payout(conn, *, deal_id: str, payee: str, fee_pct: int, idem_key: str, seller=None, buyer=None) -> dict
+    """Весь баланс сделки: deal −gross, payee +net, fee:haat +fee. Сделка closed. status 'succeeded', receipt None.
+    Сделка не opened → bad_state (кроме повтора по idem_key). События pay.payout.succeeded, pay.deal.closed."""
+def create_refund(conn, *, deal_id: str, reason: str, idem_key: str) -> dict
+    """Весь баланс сделки обратно плательщику. Сделка closed. События pay.refund.succeeded, pay.deal.closed."""
+def get_deal(conn, deal_id) -> dict
+def audit(conn) -> dict
+    """{ok, total, negative: [account…] (кроме emission), open_mismatch: [...], closed_nonzero: [deal…]}"""
+```
+
+`pay.*` события пишутся через `store.event_insert(..., recipients=[])` — в бот не доставляются.
+
+## 8. Ядро — `hep/core`
+
+### Документы
+
+```jsonc
+// doc(kind='mandate', id='mnd_demo')
+{"id": "mnd_demo",
+ "principal": {"id": "demo", "name": "Демо-принципал HaaT", "kind": "individual", "telegram": "@andrey"},  // telegram может быть null
+ "account": "principal:demo", "agent": "*", "templates": ["*"], "allow_drafts": true,
+ "limits": {"per_task": 500, "total": 5000}, "valid_until": "2027-12-31T23:59:59+00:00",
+ "status": "active", "ledger": {"reserved": 0, "spent": 0}}
+
+// doc(kind='executor', id='tg123456')
+{"id": "tg123456", "chat_id": 123456, "username": "andrey", "name": "Андрей",
+ "alias": "human-3f9a1c", "skills": ["dev.qa"], "legal_status": "self_employed_demo",
+ "registered_at": "…"}
+
+// doc(kind='dialog', id='tg123456') — прогресс диалога, переживает перезапуск бота
+{"task_id": "tsk_…", "phase": "slots" | "summary", "index": 0, "answers": {}, "scratch": {},
+ "await": null | {"kind": "abort_other", "payload": {…}}}
+```
+
+Псевдоним: `'human-' + sha256(meta['alias_salt'] + id)[:6]`; соль создаёт `store.connect` при первом запуске.
+
+### `core/_task.py` (T06, заморожен)
+
+```python
+TERMINAL = {"settled", "refunded", "rejected", "cancelled", "expired"}
+def load(conn, task_id) -> dict | None       # строка task с JSON-полями, разобранными в dict/list
+def load_for_mandate(conn, task_id, mandate_id) -> dict   # чужая/нет → task_not_found
+def save(conn, task: dict) -> None           # пишет все поля, updated_at = now
+def transition(conn, task: dict, to: str, *, actor: str, note: str = "", expect: str | tuple | None = None) -> dict
+    """UPDATE … SET state=? WHERE id=? AND state IN (expect) — условный; 0 строк → HepError('task_unavailable').
+    Добавляет запись в history. Возвращает обновлённую задачу."""
+def finish_payout(conn, task: dict, *, decided_by: str, actor: str, cfg, note: str = "") -> dict
+    """Конечный переход в settled: haatpay.create_payout(idem_key=f'payout:{task_id}') → mandate.settle →
+    transition('settled') → decided_by, extra.payout → событие task.settled {net, fee, decided_by}."""
+def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None) -> dict
+    """Конечный переход с возвратом: to ∈ {expired, cancelled, rejected, refunded}.
+    haatpay.create_refund(idem_key=f'refund:{task_id}') → mandate.release → transition(to) → событие task.<to> (data)."""
+```
+
+### `core/executors.py` (T06)
+
+```python
+def register_executor(conn, *, chat_id, username, name) -> dict
+def get_executor(conn, executor_id) -> dict | None
+def find_by_handle(conn, handle: str) -> dict | None     # '@user' (без учёта регистра) или 'tg123'
+def is_dispatcher(executor: dict, cfg) -> bool
+def handle_is_dispatcher(handle: str, cfg) -> bool       # для route_to, даже если адресат не зарегистрирован
+def has_skills(executor: dict, skills: list[str], cfg) -> bool   # диспетчер — все навыки
+def set_skills(conn, executor_id, skills: list[str]) -> dict     # добавляет к имеющимся
+def list_executors(conn) -> list[dict]
+def busy_task(conn, executor_id) -> str | None           # id задачи в accepted
+```
+
+### `core/deadlines.py` (T06, заморожен) — `docs/protocol.md#сроки`
+
+```python
+TASK_TTL = timedelta(hours=48)
+def initial(created_at, sla) -> dict          # {deadline_at, work_by}
+def accept_by(offered_at, sla, work_by)       # min(offered_at + accept_within, work_by)
+def complete_by(started_at, sla, work_by)     # min(started_at + complete_within, work_by)
+def review_by(submitted_at, sla, deadline_at) # min(submitted_at + review_within, deadline_at)
+def sla_total(sla) -> timedelta
+```
+
+### Фасад `hep/core/__init__.py` — публичные функции
+
+Все принимают `conn` первым аргументом и открывают транзакцию сами.
+
+```python
+# агент (MCP, консоль)
+def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, parent_task=None,
+          mandate_id=None, idempotency_key=None, cfg=None) -> dict          # create.py
+def get_task(conn, *, agent_id, task_id, mandate_id=None) -> dict          # views.py (вид для агента)
+def list_tasks(conn, *, agent_id, mandate_id=None, state=None, template=None, limit=20) -> list[dict]
+def review_task(conn, *, task_id, decision, comment=None, actor="agent", actor_id, mandate_id=None, cfg=None) -> dict   # review.py
+def cancel_task(conn, *, agent_id, task_id, reason, mandate_id=None) -> dict                     # lifecycle.py
+def get_mandate(conn, *, agent_id, mandate_id=None) -> dict                                      # mandate.py
+def find_templates(conn, *, agent_id, mandate_id=None, **filters) -> list[dict]                  # templates.catalog через мандат
+def get_template(conn, *, agent_id, ref, mandate_id=None) -> dict
+def task_photos(conn, task_id) -> list[Path]   # внутреннее: пути фото для include_photos, до 12
+
+# исполнитель (бот)
+def register_executor(conn, *, chat_id, username, name) -> dict           # executors.py; повтор обновляет username/name
+def get_executor(conn, executor_id) -> dict | None
+def is_dispatcher(executor: dict, cfg) -> bool
+def available_tasks(conn, executor_id, cfg=None) -> list[dict]             # offered, подходящие, не скрытые
+def my_tasks(conn, executor_id) -> list[dict]                              # accepted и submitted этого исполнителя
+def take(conn, *, executor_id, task_id, cfg=None) -> dict                  # task_unavailable, executor_busy, forbidden
+def hide(conn, *, executor_id, task_id) -> dict
+def abort(conn, *, executor_id, task_id, reason, cfg=None) -> str          # 'returned' | 'closed' | 'requeued'
+def submit(conn, *, executor_id, task_id, result, cfg=None) -> dict        # bad_result
+def executor_view(conn, task_id) -> dict                                   # задание для бота: brief, слоты, rendered, сроки, пометки
+
+# таймеры
+def sweep(conn, cfg=None) -> int                                           # timers.py; число изменённых задач
+```
+
+`hep/core/dispatch.py` (**не** реэкспортируется фасадом):
+
+```python
+def list_pending(conn) -> list[dict]
+def approve_pending(conn, *, task_id, dispatcher_id) -> dict      # pending → offered; черновик screened; task.offered
+def reject_pending(conn, *, task_id, dispatcher_id, reason) -> dict   # → rejected, возврат, черновик blocked
+def verify_template(conn, *, ref, visibility=None) -> dict        # draft → verified; description ≥ 40
+def deprecate_template(conn, *, ref, successor=None) -> dict
+def block_template(conn, *, ref, reason) -> dict
+def grant_skills(conn, *, who, skills) -> dict                    # who: '@user' или 'tg123'
+def list_drafts(conn) -> list[dict]
+def list_executors(conn) -> list[dict]
+def list_open_tasks(conn) -> list[dict]
+def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id) -> dict   # winner: 'executor' | 'caller'
+```
+
+### События — `core/events.py`
+
+```python
+def emit(conn, kind: str, task: dict | None, data: dict | None = None, *, recipients: list[str] | None = None, cfg=None) -> int
+    """Если recipients не передан — вычисляется по таблице ниже. Пишет через store.event_insert."""
+def eligible_executors(conn, task: dict, cfg) -> list[str]
+def dispatcher_ids(conn, cfg) -> list[str]     # зарегистрированные исполнители, совпадающие с HEP_DISPATCHERS
+def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegram → зарегистрированный исполнитель
+```
+
+| `kind` | `data` | Получатели |
+| --- | --- | --- |
+| `task.pending` | `{}` | диспетчеры |
+| `task.offered` | `{}` | подходящие исполнители: есть навыки шаблона (у диспетчера все), совпадает `route_to` (если задан), не в `excluded`, нет задачи в `accepted` |
+| `task.submitted` | `{}` | принципал, если `principal_recipient` не `None` |
+| `task.redo` | `{comment, by}` | исполнитель задачи |
+| `task.settled` | `{net, fee, decided_by}` | исполнитель задачи |
+| `task.cancelled` | `{reason}` | исполнитель, если был |
+| `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`) | исполнитель, у которого вышел срок |
+| `task.expired` | `{}` | исполнитель, если был |
+| `task.disputed` | `{reason, by}` | исполнитель и диспетчеры |
+| `task.refunded` | `{}` | исполнитель и диспетчеры |
+| `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |
+| `template.created` | `{ref, agent_id}` | диспетчеры |
+| `pay.*` | объект ХаатПэй | никому |
+
+### Вид задачи для агента
+
+Ровно как `docs/agent-interface.md#задача-в-ответе` (строки 329–370). Плюс для ответа `human`: блоки `terms`, `notices`, а в `template` — `screened` и `created` (`agent-interface.md#ответ`, строки 169–188). Что убирать: `path` у фото, `executor_id`, `chat_id`, `username` исполнителя; `result` и `evidence` — только начиная с `submitted`.
+
+## 9. Транспорт
+
+### Чат — `hep/bot/adapter.py`
+
+```python
+from dataclasses import dataclass, field
+Button = tuple[str, str]                    # (подпись, callback_data ≤ 64 байт)
+
+@dataclass
+class Incoming:
+    chat_id: int; username: str | None = None; name: str | None = None
+@dataclass
+class InText(Incoming):     text: str = ""
+@dataclass
+class InButton(Incoming):   data: str = ""; message_id: int = 0; callback_id: str = ""
+@dataclass
+class InLocation(Incoming): lat: float = 0; lon: float = 0; live: bool = False; accuracy_m: float | None = None; date: int = 0
+@dataclass
+class InPhoto(Incoming):    file_id: str = ""; unique_id: str = ""; date: int = 0; caption: str | None = None; source: str = "telegram_photo"
+@dataclass
+class InUnsupported(Incoming): kind: str = ""
+
+class ChatAdapter(Protocol):
+    def poll(self, timeout: int) -> list[Incoming]: ...
+    def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> int: ...   # message_id
+    def request_location(self, chat_id: int, text: str) -> int: ...
+    def remove_keyboard(self, chat_id: int, text: str) -> int: ...
+    def clear_buttons(self, chat_id: int, message_id: int) -> None: ...
+    def answer_button(self, callback_id: str, text: str | None = None) -> None: ...
+    def send_photos(self, chat_id: int, photos: list[bytes]) -> None: ...      # альбом до 10
+    def download(self, file_id: str) -> bytes: ...
+
+class FakeAdapter:
+    """Для тестов: inbox — очередь входящих (push_text/push_button/push_location/push_photo);
+    outbox — список {'chat_id','text','buttons','kind','message_id'}; files: {file_id: bytes};
+    last(chat_id) — последнее сообщение; buttons(chat_id) — плоский список кнопок последнего сообщения с кнопками."""
+```
+
+### Бот — `hep/bot/app.py`
+
+```python
+@dataclass
+class Ctx:
+    conn: sqlite3.Connection; adapter: ChatAdapter; cfg: Config
+    executor: dict; is_dispatcher: bool
+    ev: Incoming
+    def reply(self, text, buttons=None) -> int
+    def expect_text(self, kind: str, payload: dict) -> None    # следующий InText этого чата уйдёт обработчику @awaiting(kind)
+
+def command(name: str, role: str = "any")      # role: any | principal | dispatcher; чужая роль → «Команда недоступна»
+def callback(prefix: str)                      # InButton с data 'prefix:…'
+def awaiting(kind: str)                        # обработчик ожидаемого текста
+def renderer(kind: str)                        # notify: рендер события для получателя → список (text, buttons, photos)
+
+class Bot:
+    def __init__(self, adapter, cfg, conn=None): ...
+    def step(self, poll_timeout: int = 25) -> None:
+        """poll → для каждого входящего: register_executor; await → @awaiting; InButton → @callback;
+        '/cmd' → @command; иначе → dialog.on_input. Затем core.sweep, затем notify.deliver_pending.
+        Исключение в обработчике логируется и не роняет цикл."""
+    def run_forever(self) -> None
+HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "hep.bot.dispatcher", "hep.bot.notify"]
+```
+
+Префиксы `callback_data` (уникальны, владелец — в скобках):
+
+| Префикс | Данные | Владелец |
+| --- | --- | --- |
+| `take`, `hide` | `take:<task_id>` | executor (T12) |
+| `my` | `my:<task_id>` — «▶️ Продолжить» | executor (T43) |
+| `abort`, `abr` | `abort:<task_id>`, `abr:<task_id>:<0-3>` — причина | executor (T43) |
+| `ch` | `ch:<task_id>:<slot_idx>:<option_idx>` | slot_ui/choice (T11) |
+| `ck` | `ck:<task_id>:<slot_idx>:<item_idx>:<y\|n>` | slot_ui/checklist (T42) |
+| `ph` | `ph:<task_id>:<slot_idx>:done\|skip` | slot_ui/photo (T40) |
+| `sk` | `sk:<task_id>:<slot_idx>` — «⏭ Пропустить» | dialog (T11) |
+| `sub`, `rst` | `sub:<task_id>`, `rst:<task_id>` — «📤 Сдать», «↩️ Заново» | dialog (T11) |
+| `pr` | `pr:<task_id>:acc\|redo\|disp` | principal (T44) |
+| `dp` | `dp:<task_id>:ok\|no` | dispatcher (T45) |
+| `dr` | `dr:<task_id>:executor\|caller` | dispatcher (T45) |
+| `tv` | `tv:<ref>` — «Посмотреть» | dispatcher (T45) |
+
+### Слот в боте — `hep/bot/slot_ui/<type>.py`
+
+```python
+TYPE = "photo"
+def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None
+    """Показать prompt с номером [k/n] и кнопками. state — dialog['scratch'] этого слота (можно менять)."""
+def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]
+    """('stay', None) — ждём дальше (ответ человеку отправлен); ('done', value) — значение в форме result;
+    ('skip', None) — пропуск необязательного. Неподходящий ввод → подсказка и ('stay', None)."""
+def summary(slot: dict, value) -> str          # '3 фото', '✅ ❌ ✅', 'merged', начало текста…
+```
+
+`dialog.py` (T11): `start(ctx, task_id)`, `on_input(ctx)`, `resume(ctx)`, реестр `SLOT_UI = {type: module}`; `on_input` проверяет значение ещё раз через `slots.check_value` перед записью в `answers`.
+
+### MCP — `hep/mcp_tools/`
+
+```python
+@dataclass
+class Tool:
+    name: str; description: str; input_schema: dict
+    handler: Callable[[sqlite3.Connection, dict, "ToolCtx"], "ToolResult"]
+@dataclass
+class ToolCtx:  agent_id: str; cfg: Config
+@dataclass
+class ToolResult: data: dict; images: list[tuple[bytes, str]] = field(default_factory=list)   # (bytes, mime)
+TOOLS: list[Tool]                     # __init__.py собирает из human, tasks, templates, mandate по порядку
+```
+
+`mcp_server.py`: низкоуровневый `mcp.server.lowlevel.Server("humanendpoint", instructions=INSTRUCTIONS)`; `list_tools` → `TOOLS`; `call_tool` → handler в отдельном потоке (`anyio.to_thread`) со своим соединением; `HepError` → `CallToolResult(isError=True, content=[TextContent(json)])`; успех → `TextContent(json)` + `ImageContent` на каждую картинку. `agent_id = cfg.agent_id or 'mcp-agent'`.
+
+### Консоль — `hep/cli/`
+
+`python -m hep.cli <команда>`. `__main__.py` собирает подкоманды из модулей `hep/cli/commands/*.py`, у каждого `register(subparsers)`; обработчик печатает JSON (`ensure_ascii=False, indent=2`) или короткую таблицу, `HepError` → JSON ошибки в stderr и код выхода 1. `agent_id` консоли — `cfg.agent_id or 'cli'`. Команд диспетчера нет и не будет.

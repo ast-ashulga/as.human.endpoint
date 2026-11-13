@@ -33,6 +33,7 @@ Claude Code / Cursor ──MCP──────▶ MCP-сервер HEP ─┐
 | ХаатПэй | Заглушка платёжного контура по образцу «Безопасной сделки» ЮKassa на внутренней неделимой валюте «хаатик» (HAT, ħ) | [docs/haatpay.md](docs/haatpay.md) |
 | Примеры | #0.0 — прогулки за хаатики; #0.1 — проверка UI и мерж MR человеком; разовая задача на пути в каталог | [docs/examples.md](docs/examples.md) |
 | План реализации | Стек, хранилище, раскладка, этапы, критерии приёмки, решения на ревью | [docs/implementation-plan.md](docs/implementation-plan.md) |
+| План работ для агентов | Разбивка на карточки задач, контракты модулей, доска, матрица покрытия | [docs/plan/README.md](docs/plan/README.md) |
 
 ## Инструменты агента
 
@@ -60,6 +61,7 @@ Claude Code / Cursor ──MCP──────▶ MCP-сервер HEP ─┐
 2. [examples.md](docs/examples.md) — как модель проживает три примера.
 3. [agent-interface.md](docs/agent-interface.md), [telegram-bot.md](docs/telegram-bot.md), [haatpay.md](docs/haatpay.md) — детали трёх сторон.
 4. [implementation-plan.md](docs/implementation-plan.md) — таблица «Решения на ревью»: что уже принято и что ещё ждёт решения.
+5. [plan/README.md](docs/plan/README.md) — как реализация раскладывается на задачи для параллельной работы агентов (после ревью).
 
 ## Связь с предыдущими материалами
 

@@ -4,17 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-HEP 0.0 (Human Endpoint Protocol, "Human as a Tool") — **specification under review, no code yet**. AI agents call a human via one MCP function `human(template, input) → task`. Docs are in Russian (README has one English line); keep new docs and bot messages in Russian unless asked otherwise.
+HEP 0.0 (Human Endpoint Protocol, "Human as a Tool") — **specification under review, no code yet**. AI agents call a human via one MCP function `human(template, input) → task`.
 
-## Where things live
+**Docs** live in `docs/` (map of every file, source-of-truth order, editing rules: `docs/CLAUDE.md` — read it before creating, editing, moving or reviewing anything under `docs/`; skip it for code and tests). To implement, read `docs/protocol.md` first, then `docs/implementation-plan.md`.
 
-- `docs/protocol.md` — the source of truth for the model (templates, 6 slot types, task lifecycle/states, 48h cap, mandate, evidence levels L0–L3, events). Other docs derive from it; read it first.
-- `docs/implementation-plan.md` — stack, SQLite tables, planned `hep/` layout, CLI commands, `.env` settings, stages, 17 acceptance criteria, and the **"Решения на ревью"** table (**принято** = decided, don't re-litigate; **на ревью** = still open).
-- `docs/agent-interface.md` (MCP tools), `docs/telegram-bot.md` (executor/principal/dispatcher flows), `docs/haatpay.md` (payment stub, currency хаатик HAT ħ, integer-only), `docs/examples.md` (#0.0 walks, #0.1 UI test + review/merge, inline task → catalog).
-- `docs/review-*.md` / `*.ru.md` — dated review write-ups, English + Russian pair.
-- `spec/template.schema.json` — normative JSON Schema (Draft 2020-12); `$defs/inline_template` for on-the-spot task descriptions. `spec/templates/*.yaml` — starter templates (`hep.demo/walk`, `hep.dev/ui_test`, `hep.dev/review_merge`) loaded into the DB at `init`.
-
-When changing a concept, update every doc that mentions it (README tables, protocol, agent-interface, bot, plan, schema, YAML) — cross-doc consistency is what reviews check.
+**Spec** — `spec/template.schema.json` is the normative JSON Schema (Draft 2020-12); `spec/templates/*.yaml` are the starter templates loaded into the DB at `init`.
 
 ## Planned implementation (from implementation-plan.md)
 

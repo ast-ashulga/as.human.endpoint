@@ -1,0 +1,32 @@
+---
+id: T64
+title: Приёмочные тесты №10–12 — отказ, приёмка, спор
+wave: 3
+stage: 3
+lane: tests
+status: todo
+model: sonnet
+advisor: false
+owner: ""
+depends_on: [T22, T43, T44, T45, T46]
+files: [tests/test_ac_review.py]
+verify: pytest -q tests/test_ac_review.py
+---
+
+## Цель
+
+Автотесты критериев №10, №11, №12 дословно по `docs/implementation-plan.md:170-172`, через бот на `FakeAdapter` и ядро.
+
+## Сценарии
+
+- **№10** `test_abort_reason_visible_to_agent`, `test_aborter_not_offered_other_submits`, `test_routed_abort_expires`, `test_redo_then_abort_returns_submitted_no_redo`, `test_redo_timeout_same`.
+- **№11** `test_silence_auto_settles_and_stats_separate` (статистика шаблона: `accepted_auto_pct` отдельно от явных), `test_principal_accept_in_telegram_then_agent_nothing_to_review`, `test_no_principal_tg_nothing_sent`.
+- **№12** `test_dispute_dispatcher_gets_message`, `test_dispute_for_caller_refunded`, `test_dispute_for_executor_paid`, `test_dispute_unresolved_by_deadline_settles_for_executor`.
+
+## Готово, когда
+
+Как в T60.
+
+## Журнал
+
+`docs/plan/journal/T64.md` — пишет исполнитель (карточку не правит).

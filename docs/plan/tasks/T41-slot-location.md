@@ -1,0 +1,44 @@
+---
+id: T41
+title: Бот — слот location (строгий радиус, lenient, живая трансляция)
+wave: 2
+stage: 3
+lane: bot
+status: todo
+model: sonnet
+advisor: false
+owner: ""
+depends_on: [T11, T13]
+files: [hep/bot/slot_ui/location.py, tests/test_slot_location.py]
+verify: pytest -q tests/test_slot_location.py
+---
+
+## Цель
+
+Модуль `hep/bot/slot_ui/location.py` по интерфейсу «Слот в боте».
+
+## Прочитать
+
+- `docs/telegram-bot.md:72` (поведение), `docs/protocol.md:47`, `:285`, `:289` (lenient).
+- `docs/plan/contracts.md` §5 `slots.check_value` (тексты ошибок там), §9.
+
+## Правила
+
+- `ask`: `adapter.request_location(chat, "[k/n] <prompt>")`; при `slot.live` добавить подсказку: «Нужна живая трансляция: 📎 → Геопозиция → „Транслировать геопозицию“».
+- `handle(InLocation)`: значение `{lat, lon, at: iso(date), live}` → `slots.check_value(slot, value, rendered=task.rendered, lenient=cfg.geo_lenient)`:
+  - `SlotError` → текст ошибки («Вы в 3,2 км от места, нужно не дальше 1,5 км») и `('stay', None)`;
+  - успех → `adapter.remove_keyboard(chat, '📍 Принято: 64 м от места')` (или «📍 Принято» без `near`; при `within: False` и lenient — «📍 Принято с пометкой: вне радиуса») и `('done', value)`.
+- Не геопозиция → «Сейчас нужна геопозиция: нажмите кнопку „📍 Отправить геопозицию“».
+- `summary` → «📍 64 м от места» / «📍 вне радиуса (lenient)» / «📍 отмечено».
+
+## Тесты (`tests/test_slot_location.py`)
+
+- `test_far_rejected_with_distance_text` — Порт Батуми, точка в 3,2 км, радиус 1,5 км.
+- `test_near_accepted_distance_and_within`.
+- `test_lenient_accepts_far_with_flag` — `cfg.geo_lenient=True` → `within: False`.
+- `test_live_required_rejects_static_point` (критерий №16).
+- `test_text_instead_of_location_hint`.
+
+## Журнал
+
+`docs/plan/journal/T41.md` — пишет исполнитель (карточку не правит).
