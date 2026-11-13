@@ -1,0 +1,640 @@
+"""T11: движок диалога по слотам и слоты text, url, choice (FakeAdapter + настоящая база + Bot.step).
+
+Путь: human → take (core) → dialog.start (руками, T12 ещё нет) → дальше всё через Bot.step.
+"""
+import importlib
+import json
+import logging
+import sys
+
+import pytest
+
+from hep import haatpay, store, templates
+from hep.bot import app
+from hep.bot.adapter import FakeAdapter, InText, InUnsupported
+from hep.bot.slot_ui import choice as choice_ui
+from hep.bot.slot_ui import text as text_ui
+from hep.core import _task, cancel_task, executors, human, take
+
+MND = "mnd_demo"
+REF = "hep.dev/review_merge@0.0.1"
+INPUT = {
+    "mr_url": "https://git.example/shop/pull/42",
+    "title": "Повтор заказа из истории",
+    "summary": "Добавлен эндпоинт и кнопка в истории заказов. Смотреть сервис заказов.",
+}
+CHAT = 1
+EX = "tg1"
+URL_OK = "https://git.example/shop/pull/42#merged"
+
+
+@pytest.fixture(autouse=True)
+def handlers(monkeypatch):
+    """Чистые реестры и свежий импорт dialog: к моменту этого файла test_bot_app уже мог первым импортировать
+    dialog, пока реестры были подменены (регистрации потерялись). R1: deliver_pending — заглушка T12."""
+    for name in ("COMMANDS", "CALLBACKS", "AWAITING", "RENDERERS"):
+        monkeypatch.setattr(app, name, {})
+    monkeypatch.setattr(app, "HANDLER_MODULES", [])
+    import hep.bot.notify as notify
+    monkeypatch.setattr(notify, "deliver_pending", lambda bot: 0)
+    sys.modules.pop("hep.bot.dialog", None)          # свежий импорт регистрирует кнопки в подменённые реестры
+    import hep.bot.dialog as dialog
+    return dialog
+
+
+@pytest.fixture
+def dialog(handlers):
+    return handlers
+
+
+@pytest.fixture
+def env(conn, cfg, frozen_clock, monkeypatch):
+    monkeypatch.setenv("HEP_DISPATCHERS", "disp")
+    monkeypatch.setenv("HEP_MANDATE", MND)
+    templates.load_starters(conn)
+    store.doc_put(conn, "mandate", MND, {
+        "id": MND, "principal": {"id": "demo", "name": "Демо-принципал HaaT", "kind": "individual", "telegram": None},
+        "account": "principal:demo", "agent": "*", "templates": ["*"], "allow_drafts": True,
+        "limits": {"per_task": 500, "total": 5000}, "valid_until": "2027-12-31T23:59:59+00:00",
+        "status": "active", "ledger": {"reserved": 0, "spent": 0}})
+    with store.tx(conn):
+        haatpay.mint(conn, "principal:demo", 10000, "старт")
+    executors.register_executor(conn, chat_id=CHAT, username="disp", name="Диспетчер")
+    return conn
+
+
+@pytest.fixture
+def adapter():
+    return FakeAdapter()
+
+
+@pytest.fixture
+def bot(env, adapter, cfg):
+    return app.Bot(adapter, cfg, env)
+
+
+def make_task(conn, cfg, key="k1", executor_id=EX):
+    created = human(conn, agent_id="agent-1", template=REF, input=INPUT, route_to="@disp",
+                    idempotency_key=key, cfg=cfg)
+    take(conn, executor_id=executor_id, task_id=created["task_id"], cfg=cfg)
+    return created["task_id"]
+
+
+def ctx_for(conn, adapter, cfg, chat=CHAT, executor_id=EX):
+    return app.Ctx(conn, adapter, cfg, executors.get_executor(conn, executor_id), True, InText(chat, text=""))
+
+
+@pytest.fixture
+def tid(env, cfg):
+    return make_task(env, cfg)
+
+
+@pytest.fixture
+def started(dialog, env, adapter, cfg, tid, bot):
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    return tid
+
+
+def say(bot, adapter, text, chat=CHAT):
+    adapter.push_text(chat, text, username="disp" if chat == CHAT else None)
+    bot.step(0)
+
+
+def press(bot, adapter, data, chat=CHAT, message_id=0):
+    adapter.push_button(chat, data, message_id=message_id, username="disp" if chat == CHAT else None)
+    bot.step(0)
+
+
+def dlg(conn, executor_id=EX):
+    return store.doc_get(conn, "dialog", executor_id)
+
+
+def task_row(conn, tid):
+    return _task.load(conn, tid)
+
+
+def last(adapter, chat=CHAT):
+    return adapter.last(chat)["text"]
+
+
+def button_data(adapter, chat=CHAT):
+    return [d for _, d in adapter.buttons(chat)]
+
+
+def submitted_events(conn):
+    return conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'task.submitted'").fetchone()[0]
+
+
+def patch_template(conn, mutate):
+    """Правка содержимого версии шаблона прямо в базе (для необязательного слота и т. п.)."""
+    row = conn.execute("SELECT content FROM template_version WHERE id = 'hep.dev/review_merge'").fetchone()
+    content = json.loads(row["content"])
+    mutate(content)
+    conn.execute("UPDATE template_version SET content = ? WHERE id = 'hep.dev/review_merge'", (json.dumps(content),))
+
+
+# --- реестр -------------------------------------------------------------------------------------
+
+def test_slot_ui_registry(dialog, caplog):
+    assert {"text", "url", "choice"} <= set(dialog.SLOT_UI)
+    for t in ("text", "url", "choice"):
+        assert dialog.SLOT_UI[t].TYPE == t
+    assert set(dialog.SLOT_UI) <= {"text", "url", "choice", "photo", "location", "checklist"}
+
+
+def test_registry_skips_missing_module_with_warning(dialog, caplog, monkeypatch):
+    real = importlib.import_module
+
+    def fake(name, *a, **k):
+        if name == "hep.bot.slot_ui.url":
+            raise ModuleNotFoundError("нет", name=name)
+        return real(name, *a, **k)
+    monkeypatch.setattr(dialog, "import_module", fake)
+    with caplog.at_level(logging.WARNING, logger="hep.bot"):
+        reg = dialog._load_slot_ui()
+    assert "url" not in reg and "text" in reg
+    assert any("url" in r.getMessage() for r in caplog.records)
+
+
+def test_registry_does_not_hide_real_import_errors(dialog, monkeypatch):
+    real = importlib.import_module
+
+    def fake(name, *a, **k):
+        if name == "hep.bot.slot_ui.url":
+            raise ImportError("сломанный импорт внутри модуля", name="что-то.другое")
+        return real(name, *a, **k)
+    monkeypatch.setattr(dialog, "import_module", fake)
+    with pytest.raises(ImportError):
+        dialog._load_slot_ui()
+
+
+def test_choice_callbacks_registered_by_dialog(dialog):
+    assert {"ch", "sk", "sub", "rst"} <= set(app.CALLBACKS)
+
+
+# --- основной путь ---------------------------------------------------------------------------------
+
+def test_review_merge_merged_path(bot, adapter, env, cfg, started, tid, dialog):
+    first = adapter.texts(CHAT)
+    assert any("Повтор заказа из истории" in t and "Ревью и мерж" in t for t in first)   # задание целиком
+    assert any("Сдать до" in t for t in first)                                           # срок
+    assert "[1/1]" in last(adapter) and "Ваше решение по MR?" in last(adapter)
+    assert button_data(adapter) == [f"ch:{tid}:0:0", f"ch:{tid}:0:1", f"ch:{tid}:0:2"]
+    assert [lbl for lbl, _ in adapter.buttons(CHAT)][0] == "✅ Смержил"
+
+    press(bot, adapter, f"ch:{tid}:0:0")
+    assert "[2/2]" in last(adapter) and "ссылку на merge-коммит" in last(adapter)
+    assert dlg(env)["answers"] == {"decision": "merged"} and dlg(env)["index"] == 1
+
+    say(bot, adapter, "abc")                                    # отклонён, слот тот же
+    assert "http" in last(adapter) and dlg(env)["index"] == 1 and "merge_url" not in dlg(env)["answers"]
+
+    say(bot, adapter, URL_OK)
+    summary = last(adapter)
+    assert URL_OK in summary and "Смержил" in summary
+    assert "Нажимая „Сдать“, вы подтверждаете, что сделали это сами и ничего не нарушили" in summary
+    assert [lbl for lbl, _ in adapter.buttons(CHAT)] == ["📤 Сдать", "↩️ Заново"]
+    assert button_data(adapter) == [f"sub:{tid}", f"rst:{tid}"]
+    assert dlg(env)["phase"] == "summary"
+
+    press(bot, adapter, f"sub:{tid}")
+    row = task_row(env, tid)
+    assert row["state"] == "submitted"
+    assert row["result"] == {"decision": "merged", "merge_url": URL_OK}
+    assert last(adapter).startswith("📤 Сдано! Заказчик проверит до ")
+    assert "Награду пришлю сюда" in last(adapter)
+    assert not dlg(env).get("task_id")
+
+
+def test_validation_retry_relays_russian_error(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    for bad in ("abc", "ftp://x", "http://"):
+        say(bot, adapter, bad)
+        assert dlg(env)["index"] == 1 and "merge_url" not in dlg(env)["answers"]
+        assert "http" in last(adapter)
+    say(bot, adapter, URL_OK)
+    assert dlg(env)["phase"] == "summary"
+
+
+def test_when_skips_inactive(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:1")                        # changes
+    assert "Что поправить?" in last(adapter) and "[2/2]" in last(adapter)
+    say(bot, adapter, "коротко")
+    assert last(adapter) == "Нужно не меньше 20 символов, сейчас 7"
+    assert dlg(env)["index"] == 1
+    say(bot, adapter, "Поправьте обработку ошибок в сервисе заказов.")
+    assert dlg(env)["phase"] == "summary"
+    texts = "\n".join(adapter.texts(CHAT))
+    assert "ссылку на merge-коммит" not in texts and "Почему отклоняете" not in texts
+    assert "decision" in last(adapter) and "comments" in last(adapter)
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["result"] == {
+        "decision": "changes", "comments": "Поправьте обработку ошибок в сервисе заказов."}
+
+
+# --- перезапуск ---------------------------------------------------------------------------------------
+
+def test_restart_mid_dialog_resumes_same_slot(bot, adapter, env, cfg, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    env.close()
+    conn2 = store.connect(cfg.db_path)
+    adapter2 = FakeAdapter()
+    bot2 = app.Bot(adapter2, cfg, conn2)
+    say(bot2, adapter2, URL_OK)
+    assert dlg(conn2)["phase"] == "summary"
+    assert dlg(conn2)["answers"] == {"decision": "merged", "merge_url": URL_OK}
+    assert "Нажимая „Сдать“" in last(adapter2)
+    press(bot2, adapter2, f"sub:{tid}")
+    assert task_row(conn2, tid)["state"] == "submitted"
+    conn2.close()
+
+
+def test_restart_mid_dialog_stale_button_after_restart(bot, adapter, env, cfg, started, tid):
+    """Кнопка, нажатая после перезапуска, продолжает диалог, а повтор её — устарел."""
+    env.close()
+    conn2 = store.connect(cfg.db_path)
+    adapter2 = FakeAdapter()
+    bot2 = app.Bot(adapter2, cfg, conn2)
+    press(bot2, adapter2, f"ch:{tid}:0:0")
+    assert dlg(conn2)["index"] == 1
+    press(bot2, adapter2, f"ch:{tid}:0:2")                      # повтор на старом индексе
+    assert dlg(conn2)["answers"] == {"decision": "merged"}
+    assert last(adapter2) == "Это уже неактуально"
+    conn2.close()
+
+
+def test_resume_repeats_current_question(dialog, bot, adapter, env, cfg, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    before = len(adapter.outbox)
+    dialog.resume(ctx_for(env, adapter, cfg))
+    assert len(adapter.outbox) == before + 1
+    assert "[2/2]" in last(adapter) and "ссылку на merge-коммит" in last(adapter)
+    assert dlg(env)["index"] == 1
+
+
+def test_resume_at_summary_shows_summary(dialog, bot, adapter, env, cfg, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:1")
+    say(bot, adapter, "Поправьте обработку ошибок в сервисе заказов.")
+    dialog.resume(ctx_for(env, adapter, cfg))
+    assert "Нажимая „Сдать“" in last(adapter)
+
+
+def test_resume_without_dialog_recovers_accepted_task(dialog, bot, adapter, env, cfg, tid):
+    """Взяли, но бот упал до start: resume запускает диалог заново."""
+    assert not dlg(env)
+    dialog.resume(ctx_for(env, adapter, cfg))
+    assert dlg(env)["task_id"] == tid and dlg(env)["index"] == 0
+    assert "Ваше решение по MR?" in last(adapter)
+
+
+def test_restart_button_clears_answers(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    assert dlg(env)["phase"] == "summary"
+    press(bot, adapter, f"rst:{tid}")
+    d = dlg(env)
+    assert d["answers"] == {} and d["index"] == 0 and d["phase"] == "slots" and d["scratch"] == {}
+    assert "[1/1]" in last(adapter) and "Ваше решение по MR?" in last(adapter)
+    assert task_row(env, tid)["state"] == "accepted"
+    say(bot, adapter, "что-то")                                 # текст на choice: подсказка
+    assert last(adapter).startswith("Выберите вариант кнопкой")
+
+
+def test_rst_only_in_summary_phase(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    press(bot, adapter, f"rst:{tid}")
+    assert dlg(env)["answers"] == {"decision": "merged"} and last(adapter) == "Это уже неактуально"
+
+
+# --- устаревшие кнопки, чужие и закрытые задания ------------------------------------------------------
+
+def test_stale_button_ignored(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    snapshot = dlg(env)
+    adapter.outbox.clear()
+    press(bot, adapter, f"ch:{tid}:0:2")                        # индекс 0 уже не текущий
+    assert dlg(env) == snapshot
+    assert adapter.texts(CHAT) == ["Это уже неактуально"]
+    press(bot, adapter, "ch:tsk_other:1:0")                     # чужой task_id
+    assert dlg(env) == snapshot
+    press(bot, adapter, f"sub:{tid}")                           # «Сдать» не на сводке
+    assert dlg(env) == snapshot and task_row(env, tid)["state"] == "accepted"
+    press(bot, adapter, f"sk:{tid}:0")
+    assert dlg(env) == snapshot
+    press(bot, adapter, "ch:мусор")
+    press(bot, adapter, f"ch:{tid}:x:y")
+    assert dlg(env) == snapshot
+    assert set(adapter.texts(CHAT)) == {"Это уже неактуально"}
+
+
+def test_stale_button_clears_its_buttons(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    mid = adapter.outbox[-1]["message_id"]
+    press(bot, adapter, f"ch:{tid}:0:2", message_id=mid)
+    assert (CHAT, mid) in adapter.cleared
+
+
+def test_choice_button_out_of_range_is_stale(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:9")
+    assert dlg(env)["answers"] == {} and dlg(env)["index"] == 0
+    assert last(adapter) == "Это уже неактуально"
+
+
+def test_choice_button_clears_buttons_on_answer(bot, adapter, env, started, tid):
+    mid = adapter.outbox[-1]["message_id"]
+    press(bot, adapter, f"ch:{tid}:0:0", message_id=mid)
+    assert (CHAT, mid) in adapter.cleared
+
+
+def test_no_dialog_text(bot, adapter, env):
+    say(bot, adapter, "привет")
+    assert last(adapter) == "Сейчас у вас нет задания. /tasks"
+
+
+def test_no_dialog_buttons_are_stale(bot, adapter, env):
+    press(bot, adapter, "sub:tsk_x")
+    press(bot, adapter, "rst:tsk_x")
+    press(bot, adapter, "ch:tsk_x:0:0")
+    assert adapter.texts(CHAT) == ["Это уже неактуально"] * 3
+
+
+def test_stray_text_with_accepted_task_but_no_dialog_recovers(bot, adapter, env, tid):
+    say(bot, adapter, "привет")
+    assert dlg(env)["task_id"] == tid
+    assert "Ваше решение по MR?" in last(adapter)
+
+
+def test_wrong_input_type_hint(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")                        # теперь url-слот
+    snapshot = dlg(env)
+    adapter.push_photo(CHAT, "f1", b"x")
+    bot.step(0)
+    assert last(adapter) == "Нужна ссылка, начинающаяся с http:// или https://"
+    adapter.push_location(CHAT, 1.0, 2.0)
+    bot.step(0)
+    assert dlg(env) == snapshot
+    adapter.inbox.append(InUnsupported(CHAT, kind="sticker"))
+    bot.step(0)
+    assert dlg(env) == snapshot and last(adapter).startswith("Нужна ссылка")
+
+
+def test_photo_on_text_slot_hint(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:1")                        # comments: text
+    snapshot = dlg(env)
+    adapter.push_photo(CHAT, "f1", b"x")
+    bot.step(0)
+    assert last(adapter) == "Нужен текст"
+    assert dlg(env) == snapshot
+
+
+def test_live_location_silently_ignored(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    snapshot = dlg(env)
+    n = len(adapter.outbox)
+    adapter.push_location(CHAT, 1.0, 2.0, live=True)
+    bot.step(0)
+    assert len(adapter.outbox) == n and dlg(env) == snapshot
+
+
+def test_live_location_ignored_without_dialog_and_on_summary(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    n = len(adapter.outbox)
+    adapter.push_location(CHAT, 1.0, 2.0, live=True)
+    bot.step(0)
+    assert len(adapter.outbox) == n
+    press(bot, adapter, f"sub:{tid}")
+    n = len(adapter.outbox)
+    adapter.push_location(CHAT, 1.0, 2.0, live=True)
+    bot.step(0)
+    assert len(adapter.outbox) == n                              # диалога уже нет, всё равно молчим
+
+
+def test_text_on_summary_hint(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    snapshot = dlg(env)
+    say(bot, adapter, "ещё что-то")
+    assert last(adapter).startswith("Нажмите „Сдать“ или „Заново“")
+    assert dlg(env) == snapshot
+
+
+# --- сдача ---------------------------------------------------------------------------------------------------
+
+def test_double_submit_once(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    adapter.push_button(CHAT, f"sub:{tid}")
+    adapter.push_button(CHAT, f"sub:{tid}")
+    bot.step(0)
+    sent = [t for t in adapter.texts(CHAT) if t.startswith("📤 Сдано!")]
+    assert len(sent) == 1
+    assert last(adapter) == "Это уже неактуально"
+    assert submitted_events(env) == 1
+    assert [h for h in task_row(env, tid)["history"] if h["state"] == "submitted"].__len__() == 1
+
+
+def test_submit_after_task_already_submitted_elsewhere(bot, adapter, env, started, tid):
+    """Диалог не успели очистить (сбой между submit и очисткой), задание уже submitted."""
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    from hep.core import submit
+    submit(env, executor_id=EX, task_id=tid, result={"decision": "merged", "merge_url": URL_OK}, cfg=bot.cfg)
+    press(bot, adapter, f"sub:{tid}")
+    assert last(adapter) == "Задание уже сдано"
+    assert not dlg(env).get("task_id") and submitted_events(env) == 1
+
+
+def test_bad_result_returns_to_slot(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    d = dlg(env)                                                # портим сохранённые ответы
+    d["answers"]["merge_url"] = "не ссылка"
+    with store.tx(env):
+        store.doc_put(env, "dialog", EX, d)
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["state"] == "accepted"
+    texts = adapter.texts(CHAT)
+    assert any("merge_url" in t for t in texts[-3:])             # ошибка с именем слота
+    assert "ссылку на merge-коммит" in last(adapter)
+    d = dlg(env)
+    assert d["phase"] == "slots" and d["index"] == 1 and "merge_url" not in d["answers"]
+    say(bot, adapter, URL_OK)
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["state"] == "submitted"
+
+
+def test_other_executor_cannot_use_or_see_task(dialog, bot, adapter, env, cfg, started, tid):
+    other = executors.register_executor(env, chat_id=2, username="eve", name="Ева")
+    ctx = app.Ctx(env, adapter, cfg, other, False, InText(2, text=""))
+    dialog.start(ctx, tid)
+    assert adapter.texts(2) == ["Задание уже недоступно"]
+    assert not dlg(env, "tg2")
+    press(bot, adapter, f"sub:{tid}", chat=2)
+    press(bot, adapter, f"ch:{tid}:0:0", chat=2)
+    assert task_row(env, tid)["state"] == "accepted" and dlg(env)["answers"] == {}
+    assert "Повтор заказа" not in "\n".join(adapter.texts(2))
+    say(bot, adapter, "привет", chat=2)
+    assert adapter.texts(2)[-1] == "Сейчас у вас нет задания. /tasks"
+
+
+def test_task_cancelled_mid_dialog(bot, adapter, env, started, tid):
+    cancel_task(env, agent_id="agent-1", task_id=tid, reason="не нужно")
+    press(bot, adapter, f"ch:{tid}:0:0")
+    assert last(adapter) == "Задание уже недоступно"
+    assert not dlg(env).get("task_id")
+    say(bot, adapter, "привет")
+    assert last(adapter) == "Сейчас у вас нет задания. /tasks"
+
+
+def test_start_with_unavailable_task(dialog, adapter, env, cfg, tid):
+    cancel_task(env, agent_id="agent-1", task_id=tid, reason="не нужно")
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    assert adapter.texts(CHAT) == ["Задание уже недоступно"]
+
+
+def test_start_redo_header(dialog, adapter, env, cfg, tid):
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, "Добавьте ссылку на CI")
+    first = adapter.texts(CHAT)[0]
+    assert first.startswith("✏️ Заказчик просит доработать") and "Добавьте ссылку на CI" in first
+    assert "Повтор заказа из истории" in first
+    assert dlg(env)["index"] == 0 and dlg(env)["task_id"] == tid
+
+
+def test_await_preserved_by_engine_writes(bot, adapter, env, started, tid):
+    d = dlg(env)
+    d["await"] = {"kind": "abort_other", "payload": {"task_id": tid}}
+    with store.tx(env):
+        store.doc_put(env, "dialog", EX, d)
+    press(bot, adapter, f"ch:{tid}:0:0")
+    assert dlg(env)["await"] == {"kind": "abort_other", "payload": {"task_id": tid}}
+
+
+def test_expect_text_doc_then_start_overwrites(dialog, adapter, env, cfg, tid):
+    ctx = ctx_for(env, adapter, cfg)
+    ctx.expect_text("abort_other", {"task_id": tid})
+    assert dlg(env) == {"await": {"kind": "abort_other", "payload": {"task_id": tid}}}
+    dialog.start(ctx, tid)
+    assert dlg(env)["task_id"] == tid and dlg(env)["await"] is None
+
+
+# --- необязательный слот и неподдерживаемые типы -----------------------------------------------------------
+
+def add_optional_note(conn):
+    def mut(content):
+        content["slots"].append({"name": "note", "type": "text", "prompt": "Заметка?", "optional": True})
+    patch_template(conn, mut)
+
+
+def test_optional_skip_button(bot, adapter, env, cfg):
+    add_optional_note(env)
+    tid = make_task(env, cfg)
+    ctx = ctx_for(env, adapter, cfg)
+    import hep.bot.dialog as dialog
+    dialog.start(ctx, tid)
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    assert "[3/3]" in last(adapter) and "Заметка?" in last(adapter)
+    assert [(lbl, d) for lbl, d in adapter.buttons(CHAT)] == [("⏭ Пропустить", f"sk:{tid}:2")]
+    press(bot, adapter, f"sk:{tid}:2")
+    assert dlg(env)["phase"] == "summary" and "note" not in dlg(env)["answers"]
+    assert "note: —" in last(adapter)
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["result"] == {"decision": "merged", "merge_url": URL_OK}
+
+
+def test_optional_answer_recorded(bot, adapter, env, cfg):
+    add_optional_note(env)
+    tid = make_task(env, cfg)
+    import hep.bot.dialog as dialog
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    say(bot, adapter, "всё хорошо")
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["result"]["note"] == "всё хорошо"
+
+
+def test_skip_required_slot_refused(bot, adapter, env, started, tid):
+    press(bot, adapter, f"sk:{tid}:0")                          # на choice, обязательном
+    assert dlg(env)["answers"] == {} and dlg(env)["index"] == 0
+    assert last(adapter) == "Этот вопрос нельзя пропустить"
+    press(bot, adapter, f"ch:{tid}:0:0")
+    press(bot, adapter, f"sk:{tid}:1")                          # merge_url обязателен
+    assert dlg(env)["index"] == 1 and "merge_url" not in dlg(env)["answers"]
+    assert last(adapter) == "Этот вопрос нельзя пропустить"
+
+
+def test_unsupported_slot_type_reports_and_does_not_crash(dialog, bot, adapter, env, started, tid, monkeypatch):
+    monkeypatch.delitem(dialog.SLOT_UI, "url")
+    press(bot, adapter, f"ch:{tid}:0:0")
+    assert "url" in last(adapter) and "/abort" in last(adapter)
+    say(bot, adapter, URL_OK)
+    assert "url" in last(adapter)
+    assert dlg(env)["index"] == 1 and "merge_url" not in dlg(env)["answers"]
+    assert task_row(env, tid)["state"] == "accepted"
+
+
+def test_unsupported_slot_type_on_start(dialog, adapter, env, cfg, tid, monkeypatch):
+    monkeypatch.delitem(dialog.SLOT_UI, "choice")
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    assert "choice" in last(adapter) and "/abort" in last(adapter)
+
+
+def test_scratch_saved_after_handle(dialog, bot, adapter, env, started, tid, monkeypatch):
+    """Состояние слота (state) сохраняется в dialog['scratch'][имя] после handle — для фото и чек-листа."""
+    def handle(ctx, task, slot, idx, state, ev):
+        state["seen"] = state.get("seen", 0) + 1
+        return "stay", None
+    monkeypatch.setattr(dialog.SLOT_UI["choice"], "handle", handle)
+    say(bot, adapter, "x")
+    say(bot, adapter, "y")
+    assert dlg(env)["scratch"] == {"decision": {"seen": 2}}
+
+
+def test_scratch_dropped_when_slot_done(dialog, bot, adapter, env, started, tid):
+    d = dlg(env)
+    d["scratch"] = {"decision": {"junk": 1}}
+    with store.tx(env):
+        store.doc_put(env, "dialog", EX, d)
+    press(bot, adapter, f"ch:{tid}:0:0")
+    assert "decision" not in dlg(env)["scratch"]
+
+
+# --- модули слотов -----------------------------------------------------------------------------------------------
+
+def test_slot_summaries():
+    assert text_ui.summary({"name": "c", "type": "text"}, "коротко") == "коротко"
+    long = "а" * 200
+    s = text_ui.summary({"name": "c", "type": "text"}, long)
+    assert s.endswith("…") and len(s) <= 61
+    assert text_ui.summary({"name": "c", "type": "text"}, "строка 1\nстрока 2") == "строка 1 строка 2"
+    slot = {"name": "d", "type": "choice", "options": [{"value": "merged", "label": "✅ Смержил"}]}
+    assert choice_ui.summary(slot, "merged") == "✅ Смержил"
+    assert choice_ui.summary(slot, "other") == "other"
+
+
+def test_all_callback_data_within_64_bytes(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    for m in adapter.outbox:
+        for row in m["buttons"] or []:
+            for _, data in row:
+                assert len(data.encode()) <= 64
+
+
+def test_long_task_text_is_clipped(dialog, adapter, env, cfg, tid):
+    patch_template(env, lambda c: c["slots"][0].update(prompt="я" * 6000))
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    assert all(len(m["text"]) <= 4096 for m in adapter.outbox)
+
+
+def test_dialog_of_submitted_task_gives_way_to_new_accepted_task(bot, adapter, env, cfg, started, tid):
+    """Сдали первую задачу, диалог не очищен (сбой), взяли вторую без start: ввод запускает диалог по второй."""
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    from hep.core import submit
+    submit(env, executor_id=EX, task_id=tid, result={"decision": "merged", "merge_url": URL_OK}, cfg=cfg)
+    tid2 = make_task(env, cfg, key="k2")
+    say(bot, adapter, "привет")
+    assert dlg(env)["task_id"] == tid2 and dlg(env)["index"] == 0
+    assert "Ваше решение по MR?" in last(adapter)
