@@ -1,12 +1,128 @@
-"""Цикл бота, маршрутизатор, контекст, ожидание текста. Заглушка T01; пишет T10."""
-import sqlite3
-from dataclasses import dataclass
+"""Цикл бота, маршрутизатор, контекст, ожидание текста (T10).
 
-from hep.bot.adapter import ChatAdapter, Incoming
+Бот не знает ни ролей, ни шаблонов: модули-обработчики (executor, dialog, principal, dispatcher, notify)
+регистрируют себя декораторами `command`, `callback`, `awaiting`, `renderer`, а `Bot.step` раздаёт им
+входящие. Всё состояние — в базе (`doc('dialog', <executor_id>)`), память процесса ничего не держит.
+
+Обработчики:
+    @command(name, role)     handler(ctx)            — текст «/name …»; текст команды — ctx.ev.text, `command_args`
+    @callback(prefix)        handler(ctx)            — кнопка «prefix:…»; данные — ctx.ev.data
+    @awaiting(kind)          handler(ctx, payload)   — следующий обычный текст после ctx.expect_text(kind, payload)
+    @renderer(kind)          определяет и вызывает notify (T12): (conn, cfg, event, recipient) → [(text, buttons, photos)]
+
+Проверку роли в `@callback` и `@awaiting` обработчик делает сам (`ctx.is_dispatcher`, `is_principal`):
+маршрутизатор проверяет роль только у команд.
+"""
+import logging
+import sqlite3
+import time
+import traceback
+from dataclasses import dataclass
+from importlib import import_module
+
+from hep import core, store
+from hep.bot.adapter import ChatAdapter, Incoming, InButton, InText
+from hep.bot.telegram import TelegramError
 from hep.config import Config
+from hep.core import executors
+
+log = logging.getLogger("hep.bot")
 
 HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "hep.bot.dispatcher", "hep.bot.notify"]
 
+MAX_TEXT = 4096              # лимит сообщения Telegram
+ERROR_SLEEP = 5              # пауза run_forever после ошибки Telegram, секунды
+ERROR_SLEEP_MAX = 30
+
+ROLES = ("any", "principal", "dispatcher")
+
+COMMANDS: dict[str, tuple] = {}      # name → (handler, role)
+CALLBACKS: dict[str, object] = {}    # prefix → handler
+AWAITING: dict[str, object] = {}     # kind → handler
+RENDERERS: dict[str, object] = {}    # kind → handler
+
+TEXT_ERROR = "Что-то пошло не так, попробуйте ещё раз"
+TEXT_FORBIDDEN = "Команда недоступна"
+TEXT_UNKNOWN_COMMAND = "Не знаю такой команды. /help"
+TEXT_STALE_BUTTON = "Кнопка устарела"
+
+
+# --- реестры -----------------------------------------------------------------------------------
+
+def _register(registry: dict, key: str, value, what: str) -> None:
+    if key in registry:
+        raise ValueError(f"{what} {key!r} уже зарегистрирован")
+    registry[key] = value
+
+
+def command(name: str, role: str = "any"):
+    """Регистрирует /name. role: any | principal | dispatcher; чужая роль → «Команда недоступна»."""
+    if role not in ROLES:
+        raise ValueError(f"неизвестная роль {role!r}")
+    key = name.lstrip("/").lower()
+    if not key:
+        raise ValueError("пустое имя команды")
+
+    def deco(fn):
+        _register(COMMANDS, key, (fn, role), "command")
+        return fn
+    return deco
+
+
+def callback(prefix: str):
+    """InButton с data 'prefix:…'."""
+    if not prefix or ":" in prefix:
+        raise ValueError(f"префикс кнопки не может быть пустым или содержать ':': {prefix!r}")
+
+    def deco(fn):
+        _register(CALLBACKS, prefix, fn, "callback")
+        return fn
+    return deco
+
+
+def awaiting(kind: str):
+    """Обработчик ожидаемого текста."""
+    def deco(fn):
+        _register(AWAITING, kind, fn, "awaiting")
+        return fn
+    return deco
+
+
+def renderer(kind: str):
+    """notify: рендер события для получателя → список (text, buttons, photos)."""
+    def deco(fn):
+        _register(RENDERERS, kind, fn, "renderer")
+        return fn
+    return deco
+
+
+# --- роли и разбор команд ------------------------------------------------------------------------
+
+def is_principal(conn, executor: dict) -> bool:
+    """Исполнитель совпадает с principal.telegram хотя бы одного мандата (вид адреса не смешивается, R10)."""
+    for mandate in store.doc_list(conn, "mandate"):
+        handle = (mandate.get("principal") or {}).get("telegram")
+        if handle and executors.handle_matches(executor, handle):
+            return True
+    return False
+
+
+def _command_name(text: str) -> str:
+    first = text.split(None, 1)[0] if text.strip() else "/"
+    return first[1:].split("@", 1)[0].lower()
+
+
+def command_args(text: str) -> str:
+    """'/grant@Bot @u dev.qa' → '@u dev.qa'."""
+    parts = text.split(None, 1)
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"
+
+
+# --- контекст ---------------------------------------------------------------------------------------
 
 @dataclass
 class Ctx:
@@ -18,42 +134,157 @@ class Ctx:
     ev: Incoming
 
     def reply(self, text, buttons=None) -> int:
-        raise NotImplementedError
+        """Сообщение в чат события; текст длиннее лимита Telegram обрезается с «…». Возвращает message_id."""
+        return self.adapter.send(self.ev.chat_id, _clip(text), buttons)
 
     def expect_text(self, kind: str, payload: dict) -> None:
-        """Следующий InText этого чата уйдёт обработчику @awaiting(kind)."""
-        raise NotImplementedError
+        """Следующий InText этого чата уйдёт обработчику @awaiting(kind).
+        Пишется в doc('dialog', executor_id).await — переживает перезапуск; документ создаётся, если его нет."""
+        with store.tx(self.conn):
+            data = store.doc_get(self.conn, "dialog", self.executor["id"]) or {}
+            data["await"] = {"kind": kind, "payload": payload}
+            store.doc_put(self.conn, "dialog", self.executor["id"], data)
 
 
-def command(name: str, role: str = "any"):
-    """Регистрирует /name. role: any | principal | dispatcher; чужая роль → «Команда недоступна»."""
-    raise NotImplementedError
+def _take_await(ctx: Ctx) -> dict | None:
+    """Снять ожидание текста и вернуть его ({kind, payload}); None, если не ждали."""
+    with store.tx(ctx.conn):
+        data = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
+        wait = data.get("await") if data else None
+        if not (isinstance(wait, dict) and wait.get("kind")):
+            return None
+        data["await"] = None
+        store.doc_put(ctx.conn, "dialog", ctx.executor["id"], data)
+    return wait
 
 
-def callback(prefix: str):
-    """InButton с data 'prefix:…'."""
-    raise NotImplementedError
-
-
-def awaiting(kind: str):
-    """Обработчик ожидаемого текста."""
-    raise NotImplementedError
-
-
-def renderer(kind: str):
-    """notify: рендер события для получателя → список (text, buttons, photos)."""
-    raise NotImplementedError
-
+# --- бот ---------------------------------------------------------------------------------------------
 
 class Bot:
     def __init__(self, adapter, cfg, conn=None):
-        raise NotImplementedError
+        self.adapter = adapter
+        self.cfg = cfg
+        self.conn = conn if conn is not None else store.connect(cfg.db_path)
+        self._load_handlers()
 
+    def _load_handlers(self) -> None:
+        """Импортирует модули-обработчики. Нет модуля или он ещё заглушка (NotImplementedError при импорте) —
+        предупреждение, частичные регистрации откатываются. Конфликт ключей (ValueError) — не глотается."""
+        registries = (COMMANDS, CALLBACKS, AWAITING, RENDERERS)
+        for name in HANDLER_MODULES:
+            snapshot = [dict(r) for r in registries]
+            try:
+                import_module(name)
+            except (ImportError, NotImplementedError) as e:
+                for registry, saved in zip(registries, snapshot):
+                    registry.clear()
+                    registry.update(saved)
+                log.warning("модуль-обработчик %s не загружен: %s: %s", name, type(e).__name__, self._scrub(str(e)))
+
+    def _scrub(self, text: str) -> str:
+        token = getattr(self.cfg, "tg_token", None)
+        return text.replace(token, "***") if token else text
+
+    def _log_exception(self, what: str) -> None:
+        log.error("%s\n%s", what, self._scrub(traceback.format_exc()))
+
+    # --- один шаг ---
     def step(self, poll_timeout: int = 25) -> None:
         """poll → для каждого входящего: register_executor; await → @awaiting; InButton → @callback;
         '/cmd' → @command; иначе → dialog.on_input. Затем core.sweep, затем notify.deliver_pending.
-        Исключение в обработчике логируется и не роняет цикл."""
-        raise NotImplementedError
+        Исключение в обработчике логируется и не роняет цикл (человек получает «Что-то пошло не так»);
+        исключения poll, sweep и deliver_pending поднимаются наружу (их ловит run_forever)."""
+        from hep.bot import notify
+        for ev in self.adapter.poll(poll_timeout):
+            self._handle(ev)
+        core.sweep(self.conn, self.cfg)
+        notify.deliver_pending(self)
 
+    def _handle(self, ev: Incoming) -> None:
+        try:
+            executor = core.register_executor(self.conn, chat_id=ev.chat_id, username=ev.username, name=ev.name)
+            ctx = Ctx(self.conn, self.adapter, self.cfg, executor, executors.is_dispatcher(executor, self.cfg), ev)
+        except Exception:
+            self._log_exception(f"не удалось зарегистрировать исполнителя (чат {ev.chat_id})")
+            if isinstance(ev, InButton):
+                self._answer(ev, None)
+            return
+        try:
+            self._route(ctx)
+        except Exception:
+            self._log_exception(f"ошибка обработчика ({type(ev).__name__}, чат {ev.chat_id})")
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            try:
+                ctx.reply(TEXT_ERROR)
+            except Exception:
+                self._log_exception("не удалось отправить сообщение об ошибке")
+
+    def _route(self, ctx: Ctx) -> None:
+        from hep.bot import dialog
+        ev = ctx.ev
+        if isinstance(ev, InButton):
+            return self._on_button(ctx)
+        if isinstance(ev, InText):
+            if ev.text.startswith("/"):
+                return self._on_command(ctx)
+            wait = _take_await(ctx)
+            if wait is not None:
+                handler = AWAITING.get(wait["kind"])
+                if handler is None:
+                    log.warning("нет обработчика ожидания %r (чат %s), ожидание снято", wait["kind"], ev.chat_id)
+                    ctx.reply(TEXT_ERROR)
+                    return
+                return handler(ctx, wait.get("payload"))
+        dialog.on_input(ctx)
+
+    def _on_button(self, ctx: Ctx) -> None:
+        toast = None
+        try:
+            handler = CALLBACKS.get(ctx.ev.data.split(":")[0])
+            if handler is None:
+                toast = TEXT_STALE_BUTTON
+            else:
+                handler(ctx)
+        finally:
+            self._answer(ctx.ev, toast)
+
+    def _answer(self, ev: InButton, toast: str | None) -> None:
+        try:
+            self.adapter.answer_button(ev.callback_id, toast)
+        except Exception:
+            self._log_exception("не удалось ответить на кнопку")
+
+    def _on_command(self, ctx: Ctx) -> None:
+        entry = COMMANDS.get(_command_name(ctx.ev.text))
+        if entry is None:
+            ctx.reply(TEXT_UNKNOWN_COMMAND)
+            return
+        handler, role = entry
+        if role == "dispatcher" and not ctx.is_dispatcher:
+            ctx.reply(TEXT_FORBIDDEN)
+        elif role == "principal" and not is_principal(ctx.conn, ctx.executor):
+            ctx.reply(TEXT_FORBIDDEN)
+        else:
+            handler(ctx)
+
+    # --- цикл ---
     def run_forever(self) -> None:
-        raise NotImplementedError
+        """step в цикле. Ошибка Telegram (в том числе 409 Conflict при втором боте/рестарте) и ошибка базы
+        (занята) — в лог без токена, пауза, дальше. Остальные исключения — баги, процесс падает громко.
+        Ctrl-C — выход без трейсбека."""
+        try:
+            while True:
+                try:
+                    self.step()
+                except TelegramError as e:
+                    log.error("ошибка Telegram: %s", self._scrub(str(e)))
+                    pause = ERROR_SLEEP
+                    if e.retry_after:
+                        pause = max(pause, min(e.retry_after, ERROR_SLEEP_MAX))
+                    time.sleep(pause)
+                except sqlite3.OperationalError as e:
+                    log.error("ошибка базы: %s", e)
+                    time.sleep(ERROR_SLEEP)
+        except KeyboardInterrupt:
+            return
