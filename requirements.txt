@@ -1,4 +1,4 @@
-mcp>=1.2
+mcp>=2
 jsonschema>=4.18
 pyyaml>=6
 pytest>=8
