@@ -4,10 +4,10 @@ title: Сквозной автотест скелета — MCP по stdio + б�
 wave: 1
 stage: 1
 lane: tests
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T07, T08, T12]
 files: [tests/test_e2e_skeleton.py, tests/helpers.py]
 verify: pytest -q tests/test_e2e_skeleton.py

@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** █████░░░░░░░░░░░░░░░ 12/50 (24%)
+**Всего:** █████░░░░░░░░░░░░░░░ 13/50 (26%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -11,7 +11,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна | Прогресс |
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
-| Волна 1 — ходячий скелет (этап 1) | `████████████████░░░░ 11/14 (79%)` |
+| Волна 1 — ходячий скелет (этап 1) | `█████████████████░░░ 12/14 (86%)` |
 | Волна 2 — углубление (этапы 2–5) | `░░░░░░░░░░░░░░░░░░░░ 0/20 (0%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
@@ -26,7 +26,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T12 | [Бот — предложение задания, «Взять», доставка событий (скелет)](tasks/T12-offers-notify-skeleton.md) | sonnet | T10, T11, T14 | sonnet-impl |
+| 🟨 | T13 | [Сквозной автотест скелета — MCP по stdio + бот на фейке](tasks/T13-skeleton-e2e.md) | sonnet | T07, T08, T12 | sonnet-impl |
 
 ## 🟪 На ревью (0)
 
@@ -59,8 +59,8 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T09 | [Адаптеры чата — Telegram (urllib, long polling) и фейк](tasks/T09-chat-adapters.md) | sonnet | T01 | sonnet-impl |
 | ✅ | T10 | [Бот — цикл, маршрутизатор, контекст, ожидание текста](tasks/T10-bot-app.md) | sonnet | T06, T09 | sonnet-impl |
 | ✅ | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | sonnet-impl |
-| 🟨 | T12 | [Бот — предложение задания, «Взять», доставка событий (скелет)](tasks/T12-offers-notify-skeleton.md) | sonnet | T10, T11, T14 | sonnet-impl |
-| ⬜ | T13 | [Сквозной автотест скелета — MCP по stdio + бот на фейке](tasks/T13-skeleton-e2e.md) | sonnet | T07, T08, T12 | — |
+| ✅ | T12 | [Бот — предложение задания, «Взять», доставка событий (скелет)](tasks/T12-offers-notify-skeleton.md) | sonnet | T10, T11, T14 | sonnet-impl |
+| 🟨 | T13 | [Сквозной автотест скелета — MCP по stdio + бот на фейке](tasks/T13-skeleton-e2e.md) | sonnet | T07, T08, T12 | sonnet-impl |
 | ✅ | T14 | [Ядро — скелет пути review_merge от human до settled](tasks/T14-core-flow.md) | opus + advisor | T06, T03, T04 | sonnet-impl |
 
 ### Волна 2 — углубление (этапы 2–5)
@@ -301,8 +301,8 @@ flowchart LR
   style T09 fill:#c8f7c5
   style T10 fill:#c8f7c5
   style T11 fill:#c8f7c5
-  style T12 fill:#fff3b0
-  style T13 fill:#eeeeee
+  style T12 fill:#c8f7c5
+  style T13 fill:#fff3b0
   style T14 fill:#c8f7c5
   style T20 fill:#eeeeee
   style T21 fill:#eeeeee
