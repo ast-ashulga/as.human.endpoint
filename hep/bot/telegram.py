@@ -10,7 +10,8 @@ import urllib.request
 import uuid
 from http.client import HTTPException
 
-from hep.bot.adapter import (Button, Incoming, InButton, InLocation, InPhoto, InText, InUnsupported)
+from hep.bot.adapter import (Button, Incoming, InButton, InLocation, InPhoto, InText, InUnsupported,
+                             check_buttons)
 
 log = logging.getLogger("hep.bot.telegram")
 
@@ -51,20 +52,31 @@ def _pick_photo_size(sizes: list[dict]) -> dict:
     return max(fitting, key=side) if fitting else min(sizes, key=side)
 
 
+def _private_actor(user: dict | None, chat: dict | None) -> tuple[int, str | None, str | None] | None:
+    """Личность исполнителя — числовой from.id. Принимаем только личные чаты, где chat.id == from.id (R12):
+    в группе chat.id — это группа, а не человек, и по нему нельзя ни считать личность, ни проверять права."""
+    user, chat = user or {}, chat or {}
+    uid = user.get("id")
+    if not isinstance(uid, int) or isinstance(uid, bool):
+        return None
+    if chat.get("type") != "private" or chat.get("id") != uid:
+        return None
+    return uid, user.get("username"), _name(user)
+
+
 def parse_update(update: dict) -> Incoming | None:
-    """Чистая функция: апдейт Bot API → Incoming | None (None — апдейт HEP не интересен)."""
+    """Чистая функция: апдейт Bot API → Incoming | None (None — апдейт HEP не интересен: не личный чат,
+    chat.id != from.id, кнопка без сообщения (inline-режим), правка текста, неизвестный тип)."""
     cq = update.get("callback_query")
     if cq is not None:
         data = cq.get("data")
-        if data is None:
+        msg = cq.get("message")
+        if data is None or not msg:
             return None
-        user = cq.get("from") or {}
-        msg = cq.get("message") or {}
-        chat_id = (msg.get("chat") or {}).get("id", user.get("id"))
-        if chat_id is None:
+        who = _private_actor(cq.get("from"), msg.get("chat"))
+        if who is None:
             return None
-        return InButton(chat_id, user.get("username"), _name(user), data=data,
-                        message_id=msg.get("message_id") or 0, callback_id=str(cq.get("id", "")))
+        return InButton(*who, data=data, message_id=msg.get("message_id") or 0, callback_id=str(cq.get("id", "")))
 
     edited = update.get("edited_message")
     if edited is not None:
@@ -72,22 +84,19 @@ def parse_update(update: dict) -> Incoming | None:
         loc = edited.get("location")
         if not loc:
             return None
-        user = edited.get("from") or {}
-        chat_id = (edited.get("chat") or {}).get("id", user.get("id"))
-        if chat_id is None:
+        who = _private_actor(edited.get("from"), edited.get("chat"))
+        if who is None:
             return None
-        return InLocation(chat_id, user.get("username"), _name(user), lat=loc["latitude"], lon=loc["longitude"],
-                          live=True, accuracy_m=loc.get("horizontal_accuracy"),
+        return InLocation(*who, lat=loc["latitude"], lon=loc["longitude"], live=True,
+                          accuracy_m=loc.get("horizontal_accuracy"),
                           date=edited.get("edit_date") or edited.get("date") or 0)
 
     msg = update.get("message")
     if msg is None:
         return None
-    user = msg.get("from") or {}
-    chat_id = (msg.get("chat") or {}).get("id", user.get("id"))
-    if chat_id is None:
+    who = _private_actor(msg.get("from"), msg.get("chat"))
+    if who is None:
         return None
-    who = (chat_id, user.get("username"), _name(user))
 
     if "text" in msg:
         return InText(*who, text=msg["text"])
@@ -131,6 +140,7 @@ def _multipart(params: dict, files: dict[str, bytes]) -> tuple[bytes, str]:
 
 
 def _inline_keyboard(buttons: list[list[Button]]) -> dict:
+    check_buttons(buttons)                                  # callback_data: 1..64 байта, иначе ValueError
     return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row]
                                 for row in buttons]}
 

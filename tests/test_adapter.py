@@ -83,6 +83,38 @@ def test_parse_sticker_unsupported():
     assert isinstance(ev, InUnsupported) and ev.kind == "sticker" and ev.chat_id == 555001
 
 
+@pytest.mark.parametrize("name", ["group_message", "supergroup_callback", "channel_post", "chat_id_mismatch",
+                                  "inline_callback", "group_live_update"])
+def test_parse_ignores_non_private_or_mismatched_chat(name):
+    # R12: только личные чаты, где chat.id == from.id; идентичность — числовой from.id
+    assert parse_update(FIXTURES[name]) is None
+
+
+def test_parse_private_chat_still_parsed_and_identity_is_from_id():
+    ev = parse_update(FIXTURES["text"])
+    assert isinstance(ev, InText) and ev.chat_id == FIXTURES["text"]["message"]["from"]["id"]
+    # тот же апдейт, но чат стал группой -> игнор; без from -> игнор
+    upd = json.loads(json.dumps(FIXTURES["text"]))
+    upd["message"]["chat"]["type"] = "group"
+    assert parse_update(upd) is None
+    upd = json.loads(json.dumps(FIXTURES["text"]))
+    del upd["message"]["from"]
+    assert parse_update(upd) is None
+
+
+def test_poll_advances_offset_for_ignored_updates(tg):
+    calls = []
+    batches = [[FIXTURES["group_message"], FIXTURES["channel_post"], FIXTURES["supergroup_callback"]], []]
+
+    def fake(method, **params):
+        calls.append(params)
+        return batches.pop(0)
+    tg._call = fake
+    assert tg.poll(0) == []
+    assert tg.poll(0) == []
+    assert calls[1]["offset"] == 100023                                    # max(update_id) + 1, игнорируемые тоже
+
+
 def test_parse_unknown_update_is_none():
     assert parse_update({"update_id": 1, "my_chat_member": {}}) is None
 
@@ -129,8 +161,18 @@ def test_fake_adapter_roundtrip():
     assert fa.outbox[-1]["kind"] == "photos" and fa.outbox[-1]["photos"] == [b"a", b"b"]
     fa.answer_button("cb1", "готово")
     assert fa.answers == [("cb1", "готово")]
-    with pytest.raises(KeyError):
+    with pytest.raises(TelegramError, match="file not found"):
         fa.download("нет-такого")
+
+
+@pytest.mark.parametrize("bad", ["", "x" * 65, "я" * 33])                  # пусто; 65 байт; 66 байт (кириллица — 2 байта)
+def test_fake_send_rejects_bad_callback_data(bad):
+    fa = FakeAdapter()
+    with pytest.raises(ValueError):
+        fa.send(1, "текст", [[("Кнопка", bad)]])
+    assert fa.outbox == []                                                 # ничего не записано
+    fa.send(1, "ок", [[("Кнопка", "x" * 64)]])                             # ровно 64 байта допустимо
+    fa.send(1, "ок", [[("Кнопка", "я" * 32)]])
 
 
 # --- TelegramAdapter: нагрузка и транспорт (сеть подменена) -----------------------
@@ -210,6 +252,16 @@ def test_send_payload_has_no_parse_mode(tg):
         "keyboard": [[{"text": "📍 Отправить геопозицию", "request_location": True}]],
         "resize_keyboard": True, "one_time_keyboard": True}
     assert rec.calls[3][1]["reply_markup"] == {"remove_keyboard": True}
+
+
+@pytest.mark.parametrize("bad", ["", "x" * 65, "я" * 33])
+def test_telegram_send_rejects_bad_callback_data(tg, bad):
+    tg._call = rec = _Recorder()
+    with pytest.raises(ValueError):
+        tg.send(5, "текст", [[("Кнопка", bad)]])
+    assert rec.calls == []
+    tg.send(5, "ок", [[("Кнопка", "x" * 64)]])
+    assert len(rec.calls) == 1
 
 
 def test_clear_buttons_and_answer(tg):

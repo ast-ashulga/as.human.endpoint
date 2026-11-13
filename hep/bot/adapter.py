@@ -3,6 +3,16 @@ from dataclasses import dataclass
 from typing import Protocol
 
 Button = tuple[str, str]                    # (подпись, callback_data ≤ 64 байт)
+CALLBACK_DATA_MAX = 64                      # лимит Telegram, в байтах UTF-8
+
+
+def check_buttons(buttons: list[list[Button]]) -> None:
+    """ValueError, если у какой-то кнопки callback_data пустая или длиннее 64 байт (одинаково для всех адаптеров)."""
+    for row in buttons:
+        for label, data in row:
+            if not data or len(data.encode("utf-8")) > CALLBACK_DATA_MAX:
+                raise ValueError(f"callback_data кнопки {label!r}: нужно 1..{CALLBACK_DATA_MAX} байт, "
+                                 f"получено {len(data.encode('utf-8'))}")
 
 
 @dataclass
@@ -111,6 +121,8 @@ class FakeAdapter:
         return self._mid
 
     def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> int:
+        if buttons:
+            check_buttons(buttons)
         return self._put(chat_id, text, buttons, "text")
 
     def request_location(self, chat_id: int, text: str) -> int:
@@ -132,6 +144,9 @@ class FakeAdapter:
         self._put(chat_id, "", None, "photos", photos=list(photos))
 
     def download(self, file_id: str) -> bytes:
+        if file_id not in self.files:
+            from hep.bot.telegram import TelegramError      # отложенный импорт: telegram.py импортирует этот модуль
+            raise TelegramError("file not found")
         return self.files[file_id]
 
     # --- проверка ---
