@@ -4,10 +4,10 @@ title: Ядро — скелет пути review_merge от human до settled
 wave: 1
 stage: 1
 lane: core
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [T06, T03, T04]
 files: [hep/core/create.py, hep/core/lifecycle.py, hep/core/review.py, hep/core/views.py, tests/test_core_skeleton.py]
 verify: pytest -q tests/test_core_skeleton.py
