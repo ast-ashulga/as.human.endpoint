@@ -4,10 +4,10 @@ title: ХаатПэй — сделки, двойная запись, выпла�
 wave: 1
 stage: 2
 lane: money
-status: todo
+status: in_progress
 model: sonnet
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [T02]
 files: [hep/haatpay.py, tests/test_haatpay.py]
 verify: pytest -q tests/test_haatpay.py

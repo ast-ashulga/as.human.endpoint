@@ -4,7 +4,7 @@ title: База шаблонов — проверка, загрузка стар
 wave: 1
 stage: 1
 lane: templates
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
