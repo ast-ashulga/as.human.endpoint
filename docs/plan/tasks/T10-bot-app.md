@@ -4,10 +4,10 @@ title: Бот — цикл, маршрутизатор, контекст, ожи
 wave: 1
 stage: 1
 lane: bot
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T06, T09]
 files: [hep/bot/app.py, hep/bot/__main__.py, tests/test_bot_app.py]
 verify: pytest -q tests/test_bot_app.py

@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ███░░░░░░░░░░░░░░░░░ 7/50 (14%)
+**Всего:** ███░░░░░░░░░░░░░░░░░ 8/50 (16%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -11,16 +11,15 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна | Прогресс |
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
-| Волна 1 — ходячий скелет (этап 1) | `█████████░░░░░░░░░░░ 6/14 (43%)` |
+| Волна 1 — ходячий скелет (этап 1) | `██████████░░░░░░░░░░ 7/14 (50%)` |
 | Волна 2 — углубление (этапы 2–5) | `░░░░░░░░░░░░░░░░░░░░ 0/20 (0%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
-## 🟦 Готовы к старту (2)
+## 🟦 Готовы к старту (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟦 | T10 | [Бот — цикл, маршрутизатор, контекст, ожидание текста](tasks/T10-bot-app.md) | sonnet | T06, T09 | — |
 | 🟦 | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | — |
 
 ## 🟨 В работе (1)
@@ -58,7 +57,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ⬜ | T07 | [Консоль-скелет — init, bot, human, task, tasks](tasks/T07-cli-skeleton.md) | haiku | T14 | — |
 | ⬜ | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | — |
 | ✅ | T09 | [Адаптеры чата — Telegram (urllib, long polling) и фейк](tasks/T09-chat-adapters.md) | sonnet | T01 | sonnet-impl |
-| 🟦 | T10 | [Бот — цикл, маршрутизатор, контекст, ожидание текста](tasks/T10-bot-app.md) | sonnet | T06, T09 | — |
+| ✅ | T10 | [Бот — цикл, маршрутизатор, контекст, ожидание текста](tasks/T10-bot-app.md) | sonnet | T06, T09 | sonnet-impl |
 | ⬜ | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | — |
 | ⬜ | T12 | [Бот — предложение задания, «Взять», доставка событий (скелет)](tasks/T12-offers-notify-skeleton.md) | sonnet | T10, T11, T14 | — |
 | ⬜ | T13 | [Сквозной автотест скелета — MCP по stdio + бот на фейке](tasks/T13-skeleton-e2e.md) | sonnet | T07, T08, T12 | — |
@@ -300,7 +299,7 @@ flowchart LR
   style T07 fill:#eeeeee
   style T08 fill:#eeeeee
   style T09 fill:#c8f7c5
-  style T10 fill:#cfe3ff
+  style T10 fill:#c8f7c5
   style T11 fill:#eeeeee
   style T12 fill:#eeeeee
   style T13 fill:#eeeeee
