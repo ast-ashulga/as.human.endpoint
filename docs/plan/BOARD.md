@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ███░░░░░░░░░░░░░░░░░ 8/50 (16%)
+**Всего:** ████░░░░░░░░░░░░░░░░ 9/50 (18%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -11,22 +11,24 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна | Прогресс |
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
-| Волна 1 — ходячий скелет (этап 1) | `██████████░░░░░░░░░░ 7/14 (50%)` |
+| Волна 1 — ходячий скелет (этап 1) | `███████████░░░░░░░░░ 8/14 (57%)` |
 | Волна 2 — углубление (этапы 2–5) | `░░░░░░░░░░░░░░░░░░░░ 0/20 (0%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
-## 🟦 Готовы к старту (1)
+## 🟦 Готовы к старту (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
+| 🟦 | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | — |
 | 🟦 | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | — |
 
-## 🟨 В работе (1)
+## 🟨 В работе (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T14 | [Ядро — скелет пути review_merge от human до settled](tasks/T14-core-flow.md) | opus + advisor | T06, T03, T04 | sonnet-impl |
+| 🟨 | T07 | [Консоль-скелет — init, bot, human, task, tasks](tasks/T07-cli-skeleton.md) | haiku | T14 | haiku-impl |
+| 🟨 | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | sonnet-impl |
 
 ## 🟪 На ревью (0)
 
@@ -54,14 +56,14 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T04 | [База шаблонов — проверка, загрузка стартовых, ссылки](tasks/T04-templates-load.md) | sonnet | T02 | sonnet-impl |
 | ✅ | T05 | [ХаатПэй — сделки, двойная запись, выплата, возврат, аудит](tasks/T05-haatpay.md) | sonnet + advisor | T02 | sonnet-impl |
 | ✅ | T06 | [Ядро — основа (задача, сроки, исполнители, мандат, события, закрытие с деньгами)](tasks/T06-core-base.md) | opus + advisor | T02, T05 | sonnet-impl |
-| ⬜ | T07 | [Консоль-скелет — init, bot, human, task, tasks](tasks/T07-cli-skeleton.md) | haiku | T14 | — |
-| ⬜ | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | — |
+| 🟨 | T07 | [Консоль-скелет — init, bot, human, task, tasks](tasks/T07-cli-skeleton.md) | haiku | T14 | haiku-impl |
+| 🟦 | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | — |
 | ✅ | T09 | [Адаптеры чата — Telegram (urllib, long polling) и фейк](tasks/T09-chat-adapters.md) | sonnet | T01 | sonnet-impl |
 | ✅ | T10 | [Бот — цикл, маршрутизатор, контекст, ожидание текста](tasks/T10-bot-app.md) | sonnet | T06, T09 | sonnet-impl |
-| ⬜ | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | — |
+| 🟨 | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | sonnet-impl |
 | ⬜ | T12 | [Бот — предложение задания, «Взять», доставка событий (скелет)](tasks/T12-offers-notify-skeleton.md) | sonnet | T10, T11, T14 | — |
 | ⬜ | T13 | [Сквозной автотест скелета — MCP по stdio + бот на фейке](tasks/T13-skeleton-e2e.md) | sonnet | T07, T08, T12 | — |
-| 🟨 | T14 | [Ядро — скелет пути review_merge от human до settled](tasks/T14-core-flow.md) | opus + advisor | T06, T03, T04 | sonnet-impl |
+| ✅ | T14 | [Ядро — скелет пути review_merge от human до settled](tasks/T14-core-flow.md) | opus + advisor | T06, T03, T04 | sonnet-impl |
 
 ### Волна 2 — углубление (этапы 2–5)
 
@@ -296,14 +298,14 @@ flowchart LR
   style T04 fill:#c8f7c5
   style T05 fill:#c8f7c5
   style T06 fill:#c8f7c5
-  style T07 fill:#eeeeee
-  style T08 fill:#eeeeee
+  style T07 fill:#fff3b0
+  style T08 fill:#cfe3ff
   style T09 fill:#c8f7c5
   style T10 fill:#c8f7c5
-  style T11 fill:#eeeeee
+  style T11 fill:#fff3b0
   style T12 fill:#eeeeee
   style T13 fill:#eeeeee
-  style T14 fill:#fff3b0
+  style T14 fill:#c8f7c5
   style T20 fill:#eeeeee
   style T21 fill:#eeeeee
   style T22 fill:#eeeeee

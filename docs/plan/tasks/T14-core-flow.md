@@ -4,7 +4,7 @@ title: Ядро — скелет пути review_merge от human до settled
 wave: 1
 stage: 1
 lane: core
-status: in_progress
+status: done
 model: opus
 advisor: true
 owner: sonnet-impl

@@ -4,10 +4,10 @@ title: Консоль-скелет — init, bot, human, task, tasks
 wave: 1
 stage: 1
 lane: cli
-status: todo
+status: in_progress
 model: haiku
 advisor: false
-owner: ""
+owner: haiku-impl
 depends_on: [T14]
 files: [hep/setup.py, hep/cli/__main__.py, hep/cli/commands/init.py, hep/cli/commands/bot.py, hep/cli/commands/human.py, hep/cli/commands/tasks.py, tests/test_cli_skeleton.py]
 verify: pytest -q tests/test_cli_skeleton.py

@@ -4,10 +4,10 @@ title: Бот — движок диалога по слотам и слоты te
 wave: 1
 stage: 1
 lane: bot
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [T10, T14]
 files: [hep/bot/dialog.py, hep/bot/slot_ui/__init__.py, hep/bot/slot_ui/text.py, hep/bot/slot_ui/url.py, hep/bot/slot_ui/choice.py, tests/test_dialog.py]
 verify: pytest -q tests/test_dialog.py
