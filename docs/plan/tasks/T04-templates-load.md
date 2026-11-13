@@ -4,10 +4,10 @@ title: База шаблонов — проверка, загрузка стар
 wave: 1
 stage: 1
 lane: templates
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T02]
 files: [hep/templates.py, tests/test_templates_load.py]
 verify: pytest -q tests/test_templates_load.py
