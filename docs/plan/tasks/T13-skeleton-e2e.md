@@ -4,7 +4,7 @@ title: Сквозной автотест скелета — MCP по stdio + б�
 wave: 1
 stage: 1
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
