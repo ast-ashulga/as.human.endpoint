@@ -31,23 +31,29 @@ MODULES = ("hep.bot.dialog", "hep.bot.executor", "hep.bot.notify")
 
 @pytest.fixture(autouse=True)
 def handlers(monkeypatch):
-    """Чистые реестры и свежий импорт модулей-обработчиков (как в test_dialog); по окончании модули
-    выбрасываются из sys.modules, чтобы следующие тесты зарегистрировали их в настоящие реестры."""
+    """Чистые реестры и свежий импорт модулей-обработчиков (как в test_dialog); по окончании sys.modules и атрибуты
+    пакета возвращаются к состоянию до теста (иначе повторный импорт в test_scaffold после e2e даст «callback уже
+    зарегистрирован», а выброшенные модули не зарегистрировались бы в настоящие реестры)."""
     for name in ("COMMANDS", "CALLBACKS", "AWAITING", "RENDERERS"):
         monkeypatch.setattr(app, name, {})
     monkeypatch.setattr(app, "HANDLER_MODULES", [])
+    import hep.bot
+    saved = {name: sys.modules.get(name) for name in MODULES}
     for name in MODULES:
         sys.modules.pop(name, None)
     import hep.bot.dialog      # noqa: F401
     import hep.bot.executor    # noqa: F401
     import hep.bot.notify      # noqa: F401
     yield
-    for name in MODULES:
-        sys.modules.pop(name, None)
+    for name, module in saved.items():            # вернуть то, что было до теста (другие тесты могли уже зарегистрировать обработчики)
         short = name.rsplit(".", 1)[1]
-        import hep.bot
-        if hasattr(hep.bot, short):
-            delattr(hep.bot, short)
+        if module is None:
+            sys.modules.pop(name, None)
+            if hasattr(hep.bot, short):
+                delattr(hep.bot, short)
+        else:
+            sys.modules[name] = module
+            setattr(hep.bot, short, module)
 
 
 @pytest.fixture
@@ -399,7 +405,8 @@ def test_cancelled_text_is_truncated(env, cfg, notify):
         eid = store.event_insert(env, "task.cancelled", tid, {"reason": "я" * 6000}, ["tg1"])
     renderer = app.RENDERERS["task.cancelled"]
     event = next(d for d in store.pending_deliveries(env) if d["event_id"] == eid)
-    (text, buttons, photos), = renderer(env, cfg, event, "tg1")
+    ctx = notify._delivery_ctx(app.Bot(FakeAdapter(), cfg, env), "tg1", 1)
+    (text, buttons, photos), = renderer(env, cfg, event, "tg1", ctx)
     assert len(text) <= 4096 and text.endswith("…")
 
 
@@ -500,3 +507,142 @@ def test_token_not_logged_on_failure(env, cfg, caplog):
     with caplog.at_level(logging.DEBUG, logger="hep.bot"):
         bot.step(0)
     assert TOKEN not in caplog.text
+
+
+# --- ctx для рендерера (R21) -------------------------------------------------------------------------------------------
+
+def test_renderer_receives_working_ctx(env, bot, adapter, notify, cfg):
+    seen = []
+
+    @app.renderer("test.ctx")
+    def render(conn, cfg_, event, recipient, ctx):
+        seen.append((recipient, ctx))
+        ctx.reply("через ctx")
+        return [("из рендерера", None, [])]
+
+    with store.tx(env):
+        store.event_insert(env, "test.ctx", None, {}, ["tg2"])
+    assert notify.deliver_pending(bot) == 1
+    (recipient, ctx), = seen
+    assert recipient == "tg2" and ctx.conn is env and ctx.cfg is cfg and ctx.adapter is adapter
+    assert ctx.executor["id"] == "tg2" and ctx.executor["name"] == "Боря"
+    assert ctx.is_dispatcher is False and ctx.ev.chat_id == 2
+    assert adapter.texts(2) == ["через ctx", "из рендерера"] and adapter.texts(1) == []
+
+
+def test_ctx_is_dispatcher_and_unregistered_recipient(env, bot, adapter, notify):
+    executors.register_executor(env, chat_id=7, username="disp", name="Диспетчер")
+    seen = {}
+
+    @app.renderer("test.ctx")
+    def render(conn, cfg_, event, recipient, ctx):
+        seen[recipient] = ctx
+        return []
+
+    with store.tx(env):
+        store.event_insert(env, "test.ctx", None, {}, ["tg7", "tg99"])
+    notify.deliver_pending(bot)
+    assert seen["tg7"].is_dispatcher is True
+    assert seen["tg99"].executor["id"] == "tg99" and seen["tg99"].is_dispatcher is False
+    assert seen["tg99"].ev.chat_id == 99
+    assert pending_count(env) == 0
+
+
+def test_ctx_dispatcher_by_username_not_by_chat_handle_collision(env, bot, adapter, notify):
+    """R10: ник «tg7» не делает человека диспетчером чата 7 и наоборот."""
+    executors.register_executor(env, chat_id=8, username="tg7", name="Хитрый")
+    seen = {}
+
+    @app.renderer("test.ctx")
+    def render(conn, cfg_, event, recipient, ctx):
+        seen[recipient] = ctx.is_dispatcher
+        return []
+
+    with store.tx(env):
+        store.event_insert(env, "test.ctx", None, {}, ["tg8"])
+    notify.deliver_pending(bot)
+    assert seen == {"tg8": False}
+
+
+# --- «ядовитые» доставки (M1) ---------------------------------------------------------------------------------------------
+
+def test_poison_renderer_closed_after_five_attempts(env, bot, adapter, notify, caplog):
+    calls = []
+
+    @app.renderer("test.poison")
+    def render(conn, cfg_, event, recipient, ctx):
+        calls.append(event["event_id"])
+        raise RuntimeError("баг рендерера")
+
+    with store.tx(env):
+        store.event_insert(env, "test.poison", None, {}, ["tg1"])
+        store.event_insert(env, "task.cancelled", None, {"reason": "после яда"}, ["tg1"])
+    with caplog.at_level(logging.INFO, logger="hep.bot"):
+        for _ in range(4):
+            bot.step(0)
+        assert pending_count(env) == 1 and len(calls) == 4         # яд ещё в очереди
+        bot.step(0)
+    assert len(calls) == 5 and pending_count(env) == 0
+    assert any("доставка закрыта" in r.getMessage() and "test.poison" in r.getMessage() for r in caplog.records)
+    bot.step(0)
+    assert len(calls) == 5                                         # больше не вызывается
+    assert any("отменено агентом: после яда" in t for t in adapter.texts(1))   # следующая строка доставлена
+
+
+def test_poison_rows_do_not_starve_window(env, bot, adapter, notify):
+    @app.renderer("test.poison")
+    def render(conn, cfg_, event, recipient, ctx):
+        raise RuntimeError("баг")
+
+    with store.tx(env):
+        for _ in range(101):
+            store.event_insert(env, "test.poison", None, {}, ["tg1"])
+        store.event_insert(env, "task.cancelled", None, {"reason": "дошло"}, ["tg1"])
+    for _ in range(12):
+        bot.step(0)
+    assert any("дошло" in t for t in adapter.texts(1))
+    assert pending_count(env) == 0
+
+
+def test_send_failure_not_from_telegram_is_capped(env, cfg):
+    class Broken(FakeAdapter):
+        def send(self, chat_id, text, buttons=None):
+            raise ValueError("callback_data слишком длинная")
+
+    adapter = Broken()
+    bot = app.Bot(adapter, cfg, env)
+    make(env, cfg, route_to="@user1")
+    for _ in range(4):
+        bot.step(0)
+    assert pending_count(env) == 1
+    bot.step(0)
+    assert pending_count(env) == 0
+
+
+def test_transient_telegram_errors_are_not_counted(env, cfg):
+    adapter = FailingAdapter([TelegramNetworkError("сеть")] * 8)
+    bot = app.Bot(adapter, cfg, env)
+    make(env, cfg, route_to="@user1")
+    for _ in range(8):
+        bot.step(0)
+    assert pending_count(env) == 1 and adapter.outbox == []
+    bot.step(0)
+    assert len(adapter.texts(1)) == 1 and pending_count(env) == 0
+
+
+def test_success_resets_failure_counter(env, bot, adapter, notify):
+    state = {"n": 0}
+
+    @app.renderer("test.flaky")
+    def render(conn, cfg_, event, recipient, ctx):
+        state["n"] += 1
+        if state["n"] <= 4:
+            raise RuntimeError("временный баг")
+        return [("наконец", None, [])]
+
+    with store.tx(env):
+        store.event_insert(env, "test.flaky", None, {}, ["tg1"])
+    for _ in range(5):
+        bot.step(0)
+    assert adapter.texts(1) == ["наконец"] and pending_count(env) == 0
+    assert bot._delivery_failures == {}
