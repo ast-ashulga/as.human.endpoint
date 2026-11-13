@@ -1,0 +1,112 @@
+{
+  "text": {
+    "update_id": 100001,
+    "message": {
+      "message_id": 11, "date": 1794560000,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "language_code": "ru"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "text": "Привет, есть задания?"
+    }
+  },
+  "text_no_username": {
+    "update_id": 100002,
+    "message": {
+      "message_id": 12, "date": 1794560010,
+      "from": {"id": 555002, "is_bot": false, "first_name": "Иван"},
+      "chat": {"id": 555002, "first_name": "Иван", "type": "private"},
+      "text": "/start"
+    }
+  },
+  "button": {
+    "update_id": 100003,
+    "callback_query": {
+      "id": "4382901234567890123", "chat_instance": "-1234567890123456789",
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "message": {
+        "message_id": 40, "date": 1794560100,
+        "from": {"id": 7000000001, "is_bot": true, "first_name": "HaaT Bot", "username": "haat_bot"},
+        "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+        "text": "Новое задание"
+      },
+      "data": "take:tsk_0a1b2c3d4e"
+    }
+  },
+  "photo": {
+    "update_id": 100004,
+    "message": {
+      "message_id": 13, "date": 1794560200,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "caption": "Вход в магазин",
+      "photo": [
+        {"file_id": "AgACphoto_s", "file_unique_id": "AQADs", "file_size": 1800, "width": 320, "height": 240},
+        {"file_id": "AgACphoto_m", "file_unique_id": "AQADm", "file_size": 22000, "width": 800, "height": 600},
+        {"file_id": "AgACphoto_l", "file_unique_id": "AQADl", "file_size": 95000, "width": 1280, "height": 960},
+        {"file_id": "AgACphoto_xl", "file_unique_id": "AQADx", "file_size": 480000, "width": 2560, "height": 1920}
+      ]
+    }
+  },
+  "document_image": {
+    "update_id": 100005,
+    "message": {
+      "message_id": 14, "date": 1794560300,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "document": {"file_name": "shelf.jpg", "mime_type": "image/jpeg", "file_id": "BQACdoc_img", "file_unique_id": "AgADdoc", "file_size": 3100000}
+    }
+  },
+  "document_other": {
+    "update_id": 100006,
+    "message": {
+      "message_id": 15, "date": 1794560310,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "document": {"file_name": "report.pdf", "mime_type": "application/pdf", "file_id": "BQACdoc_pdf", "file_unique_id": "AgADpdf", "file_size": 120000}
+    }
+  },
+  "location_static": {
+    "update_id": 100007,
+    "message": {
+      "message_id": 16, "date": 1794560400,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "location": {"latitude": 55.751244, "longitude": 37.618423, "horizontal_accuracy": 35.5}
+    }
+  },
+  "location_live": {
+    "update_id": 100008,
+    "message": {
+      "message_id": 17, "date": 1794560500,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "location": {"latitude": 55.751244, "longitude": 37.618423, "horizontal_accuracy": 12.0, "live_period": 900, "heading": 90}
+    }
+  },
+  "location_live_update": {
+    "update_id": 100009,
+    "edited_message": {
+      "message_id": 17, "date": 1794560500, "edit_date": 1794560560,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "location": {"latitude": 55.751300, "longitude": 37.618500, "horizontal_accuracy": 9.0, "live_period": 840, "heading": 92}
+    }
+  },
+  "edited_text": {
+    "update_id": 100010,
+    "edited_message": {
+      "message_id": 11, "date": 1794560000, "edit_date": 1794560700,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "text": "Привет, есть задания??"
+    }
+  },
+  "sticker": {
+    "update_id": 100011,
+    "message": {
+      "message_id": 18, "date": 1794560800,
+      "from": {"id": 555001, "is_bot": false, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p"},
+      "chat": {"id": 555001, "first_name": "Ольга", "last_name": "Петрова", "username": "olga_p", "type": "private"},
+      "sticker": {"width": 512, "height": 512, "emoji": "👍", "set_name": "HotCherry", "is_animated": false, "is_video": false, "type": "regular", "file_id": "CAACsticker", "file_unique_id": "AgADst", "file_size": 20000}
+    }
+  }
+}

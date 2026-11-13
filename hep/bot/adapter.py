@@ -60,9 +60,93 @@ class ChatAdapter(Protocol):
 
 class FakeAdapter:
     """Для тестов: inbox — очередь входящих (push_text/push_button/push_location/push_photo);
-    outbox — список {'chat_id','text','buttons','kind','message_id'}; files: {file_id: bytes};
-    last(chat_id) — последнее сообщение; buttons(chat_id) — плоский список кнопок последнего сообщения
-    с кнопками; texts(chat_id). Реализует T09."""
+    outbox — список {'chat_id','text','buttons','kind','message_id'} (kind: text | request_location |
+    remove_keyboard | photos; у photos ещё 'photos'); files: {file_id: bytes}; last(chat_id) — последнее
+    сообщение; buttons(chat_id) — плоский список кнопок последнего сообщения с кнопками; texts(chat_id).
+    Реализует T09."""
 
-    def __init__(self, *args, **kwargs):
-        raise NotImplementedError
+    def __init__(self):
+        self.inbox: list[Incoming] = []
+        self.outbox: list[dict] = []
+        self.files: dict[str, bytes] = {}
+        self.answers: list[tuple[str, str | None]] = []     # answer_button(callback_id, text)
+        self.cleared: list[tuple[int, int]] = []            # clear_buttons(chat_id, message_id)
+        self._mid = 0
+        self._cb = 0
+
+    # --- вход ---
+    def push_text(self, chat_id: int, text: str, username: str | None = None, name: str | None = None) -> None:
+        self.inbox.append(InText(chat_id, username, name, text=text))
+
+    def push_button(self, chat_id: int, data: str, message_id: int = 0, callback_id: str | None = None,
+                    username: str | None = None, name: str | None = None) -> None:
+        self._cb += 1
+        self.inbox.append(InButton(chat_id, username, name, data=data, message_id=message_id,
+                                   callback_id=callback_id or f"cb{self._cb}"))
+
+    def push_location(self, chat_id: int, lat: float, lon: float, live: bool = False,
+                      accuracy_m: float | None = None, date: int = 0,
+                      username: str | None = None, name: str | None = None) -> None:
+        self.inbox.append(InLocation(chat_id, username, name, lat=lat, lon=lon, live=live,
+                                     accuracy_m=accuracy_m, date=date))
+
+    def push_photo(self, chat_id: int, file_id: str, content: bytes | None = None, unique_id: str | None = None,
+                   caption: str | None = None, date: int = 0, source: str = "telegram_photo",
+                   username: str | None = None, name: str | None = None) -> None:
+        """content (если задан) кладётся в files[file_id] для download."""
+        if content is not None:
+            self.files[file_id] = content
+        self.inbox.append(InPhoto(chat_id, username, name, file_id=file_id, unique_id=unique_id or f"u_{file_id}",
+                                  date=date, caption=caption, source=source))
+
+    def poll(self, timeout: int = 0) -> list[Incoming]:
+        out, self.inbox = self.inbox, []
+        return out
+
+    # --- выход ---
+    def _put(self, chat_id: int, text: str, buttons, kind: str, **extra) -> int:
+        self._mid += 1
+        self.outbox.append({"chat_id": chat_id, "text": text, "buttons": buttons, "kind": kind,
+                            "message_id": self._mid, **extra})
+        return self._mid
+
+    def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> int:
+        return self._put(chat_id, text, buttons, "text")
+
+    def request_location(self, chat_id: int, text: str) -> int:
+        return self._put(chat_id, text, None, "request_location")
+
+    def remove_keyboard(self, chat_id: int, text: str) -> int:
+        return self._put(chat_id, text, None, "remove_keyboard")
+
+    def clear_buttons(self, chat_id: int, message_id: int) -> None:
+        self.cleared.append((chat_id, message_id))
+        for m in self.outbox:
+            if m["chat_id"] == chat_id and m["message_id"] == message_id:
+                m["buttons"] = None
+
+    def answer_button(self, callback_id: str, text: str | None = None) -> None:
+        self.answers.append((callback_id, text))
+
+    def send_photos(self, chat_id: int, photos: list[bytes]) -> None:
+        self._put(chat_id, "", None, "photos", photos=list(photos))
+
+    def download(self, file_id: str) -> bytes:
+        return self.files[file_id]
+
+    # --- проверка ---
+    def _of(self, chat_id: int) -> list[dict]:
+        return [m for m in self.outbox if m["chat_id"] == chat_id]
+
+    def last(self, chat_id: int) -> dict | None:
+        msgs = self._of(chat_id)
+        return msgs[-1] if msgs else None
+
+    def buttons(self, chat_id: int) -> list[Button]:
+        for m in reversed(self._of(chat_id)):
+            if m["buttons"]:
+                return [b for row in m["buttons"] for b in row]
+        return []
+
+    def texts(self, chat_id: int) -> list[str]:
+        return [m["text"] for m in self._of(chat_id) if m["kind"] != "photos"]
