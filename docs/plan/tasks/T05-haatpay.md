@@ -4,7 +4,7 @@ title: ХаатПэй — сделки, двойная запись, выпла�
 wave: 1
 stage: 2
 lane: money
-status: in_progress
+status: done
 model: sonnet
 advisor: true
 owner: sonnet-impl

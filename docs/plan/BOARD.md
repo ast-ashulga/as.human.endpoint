@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ██░░░░░░░░░░░░░░░░░░ 5/50 (10%)
+**Всего:** ██░░░░░░░░░░░░░░░░░░ 6/50 (12%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -11,7 +11,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна | Прогресс |
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
-| Волна 1 — ходячий скелет (этап 1) | `██████░░░░░░░░░░░░░░ 4/14 (29%)` |
+| Волна 1 — ходячий скелет (этап 1) | `███████░░░░░░░░░░░░░ 5/14 (36%)` |
 | Волна 2 — углубление (этапы 2–5) | `░░░░░░░░░░░░░░░░░░░░ 0/20 (0%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
@@ -26,7 +26,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T05 | [ХаатПэй — сделки, двойная запись, выплата, возврат, аудит](tasks/T05-haatpay.md) | sonnet + advisor | T02 | sonnet-impl |
+| 🟨 | T06 | [Ядро — основа (задача, сроки, исполнители, мандат, события, закрытие с деньгами)](tasks/T06-core-base.md) | opus + advisor | T02, T05 | sonnet-impl |
 
 ## 🟪 На ревью (0)
 
@@ -52,8 +52,8 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T02 | [Хранилище SQLite — DDL, транзакции, doc, события](tasks/T02-store.md) | sonnet | T01 | sonnet-impl |
 | ✅ | T03 | [Слоты — чистые функции проверки, when, подстановка, гео](tasks/T03-slots.md) | sonnet | T01 | sonnet-impl |
 | ✅ | T04 | [База шаблонов — проверка, загрузка стартовых, ссылки](tasks/T04-templates-load.md) | sonnet | T02 | sonnet-impl |
-| 🟨 | T05 | [ХаатПэй — сделки, двойная запись, выплата, возврат, аудит](tasks/T05-haatpay.md) | sonnet + advisor | T02 | sonnet-impl |
-| ⬜ | T06 | [Ядро — основа (задача, сроки, исполнители, мандат, события, закрытие с деньгами)](tasks/T06-core-base.md) | opus + advisor | T02, T05 | — |
+| ✅ | T05 | [ХаатПэй — сделки, двойная запись, выплата, возврат, аудит](tasks/T05-haatpay.md) | sonnet + advisor | T02 | sonnet-impl |
+| 🟨 | T06 | [Ядро — основа (задача, сроки, исполнители, мандат, события, закрытие с деньгами)](tasks/T06-core-base.md) | opus + advisor | T02, T05 | sonnet-impl |
 | ⬜ | T07 | [Консоль-скелет — init, bot, human, task, tasks](tasks/T07-cli-skeleton.md) | haiku | T14 | — |
 | ⬜ | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | — |
 | ✅ | T09 | [Адаптеры чата — Telegram (urllib, long polling) и фейк](tasks/T09-chat-adapters.md) | sonnet | T01 | sonnet-impl |
@@ -294,8 +294,8 @@ flowchart LR
   style T02 fill:#c8f7c5
   style T03 fill:#c8f7c5
   style T04 fill:#c8f7c5
-  style T05 fill:#fff3b0
-  style T06 fill:#eeeeee
+  style T05 fill:#c8f7c5
+  style T06 fill:#fff3b0
   style T07 fill:#eeeeee
   style T08 fill:#eeeeee
   style T09 fill:#c8f7c5

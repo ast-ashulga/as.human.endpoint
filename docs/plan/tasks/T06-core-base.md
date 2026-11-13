@@ -4,10 +4,10 @@ title: Ядро — основа (задача, сроки, исполнител
 wave: 1
 stage: 1
 lane: core
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [T02, T05]
 files: [hep/core/__init__.py, hep/core/_task.py, hep/core/deadlines.py, hep/core/executors.py, hep/core/mandate.py, hep/core/events.py, hep/core/timers.py, tests/test_core_base.py]
 verify: pytest -q tests/test_core_base.py
