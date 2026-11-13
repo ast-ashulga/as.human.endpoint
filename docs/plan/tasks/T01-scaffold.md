@@ -24,7 +24,7 @@ verify: pytest -q tests/test_scaffold.py tests/test_trust_boundary.py
 
 ## Сделать
 
-1. `requirements.txt`: `mcp>=1.2`, `jsonschema>=4.18`, `pyyaml>=6`, `pytest>=8`. `pytest.ini`: `testpaths = tests`.
+1. `requirements.txt`: `mcp>=2` (установленный `mcp` 2.x не совместим с кодом под 1.x; R20), `jsonschema>=4.18`, `pyyaml>=6`, `pytest>=8`. `pytest.ini`: `testpaths = tests`.
 2. `.gitignore`: добавить строки `data/` и `.venv/` (если их нет). Существующее содержимое не трогать.
 3. `.env.example`: все переменные из `docs/implementation-plan.md:130-141` с значениями по умолчанию и комментарием по-русски; `HEP_GEO_LENIENT=0`.
 4. `hep/config.py`, `hep/errors.py`, `hep/clock.py` — **полностью** по `contracts.md` §3 (код дан там почти целиком; допишите тела функций).

@@ -17,6 +17,8 @@ verify: pytest -q tests/test_slot_checklist.py
 
 Модуль `hep/bot/slot_ui/checklist.py` по интерфейсу «Слот в боте» (`docs/plan/contracts.md` §9). Образец кода — `hep/bot/slot_ui/choice.py` (T11): сделайте так же.
 
+**Экспорт модуля (контракт слота, `contracts.md` §9).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary` и `BUTTON_PREFIX = 'ck'`. **Не регистрируйте `@callback` для этого префикса сами:** кнопки `ck` регистрирует `dialog.py` (T11) и передаёт в `handle(..., ev=InButton)` уже проверенными (задание, фаза, индекс, тип слота); свой `@callback` даст «callback уже зарегистрирован». Значение (`slots.check_value`) тоже проверяет движок: возвращайте `('done', значение)`, а сами шлите только подсказки о неверном типе ввода. Кнопка «⏭ Пропустить» для необязательного слота — `slot_ui.skip_row` (`sk:`), её обрабатывает движок. Кнопки `ck:<task>:<idx>:<item>:y|n` приходят в `handle` как `InButton`.
+
 ## Правила
 
 - Пункты — `task['rendered']['items'][slot['name']]` (список строк).

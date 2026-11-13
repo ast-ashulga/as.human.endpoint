@@ -29,6 +29,7 @@ verify: pytest -q tests/test_mandate.py
 - `check_template(mandate, template_id, is_draft)`: любая маска из `templates` совпадает через `fnmatch.fnmatchcase` (`*` — всё) → иначе `template_denied`; `is_draft and not allow_drafts` → `drafts_denied`. Отсутствие `allow_drafts` = `False` (флаг выключен по умолчанию).
 - `check_budget(mandate, reward)`: `reward > per_task` → `over_limit`; `reserved + spent + reward > total` → `no_budget`. Кошелёк (`insufficient_funds`) проверяет ХаатПэй следующим шагом — коды разные.
 - `reserve(+r)`, `settle(reserved −r, spent +r)`, `release(reserved −r)` — внутри транзакции вызывающего.
+- **Закрытие и чтение не зависят от статуса мандата.** Сейчас `get_task`/`cancel_task` проходят `load_checked`, и отозванный или истёкший мандат не даёт даже прочитать или отменить уже открытую задачу (журнал T14, R19). Дать в `mandate.py` вариант проверки без шагов «отозван» и «истёк» (только `no_mandate` и `agent_mismatch`; форму — ключевое слово у `load_checked` или отдельную функцию — выбрать и записать в журнал, оркестратор внесёт в `contracts.md` §8): им пользуются `get_task`/`list_tasks` (T26) и `cancel_task` (T23). Создание задачи (`human`) по-прежнему идёт через полную проверку. `reserve/settle/release` статус мандата не проверяют и после отзыва закрывают сделки как обычно.
 - `get_mandate(conn, agent_id, mandate_id=None)` (публичная, своя транзакция): `{id, status, valid_until, principal: {name, kind}, account, balance, templates, allow_drafts, limits, reserved, spent, telegram_connected: bool, available_now}`; `available_now = max(0, min(per_task, total − reserved − spent, balance))`. Сам мандат проверяется теми же четырьмя шагами.
 
 
@@ -45,6 +46,7 @@ verify: pytest -q tests/test_mandate.py
 - `test_drafts_denied_by_default` — мандат без `allow_drafts`.
 - `test_over_limit_and_no_budget`.
 - `test_ledger_reserve_settle_release`.
+- `test_revoked_or_expired_lookup_for_read_and_cancel` — вариант проверки без статуса пропускает отозванный и истёкший мандат, но по-прежнему даёт `no_mandate` и `agent_mismatch`; `load_checked` отвергает по-прежнему.
 - `test_get_mandate_available_now` — 10 000 на кошельке, `per_task` 500 → 500; после трат до `total − 100` → 100; кошелёк 30 → 30.
 
 ## Нельзя

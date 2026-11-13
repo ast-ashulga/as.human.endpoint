@@ -31,6 +31,11 @@ verify: pytest -q tests/test_dispatcher_bot.py
 5. Команды, все `role='dispatcher'`: `/pending`, `/drafts`, `/template <ref>`, `/verify <ref> [public|private]`, `/deprecate <ref> [преемник]`, `/block <ref> <причина…>`, `/grant <@user> <навыки…>`, `/executors`, `/all`, `/resolve <task_id> executor|caller [заметка…]`. Ошибки `HepError` → текст `message`. Неверные аргументы → строка использования.
 
 
+## Проверка роли (R17, R18; граница доверия)
+
+- Кнопки `dp`, `dr`, `tv` и ожидание `reject_reason` — `@callback`/`@awaiting`: маршрутизатор роль у них **не проверяет** (только у `@command(role='dispatcher')`). Первой строкой каждого такого обработчика проверьте `ctx.is_dispatcher` (он учитывает R10: ник `tg<цифры>` диспетчером не считается); не диспетчер — «Действие недоступно» и **ни одного вызова `hep.core.dispatch`**. `callback_data` нельзя считать доказательством роли: пересланную кнопку нажмёт кто угодно.
+- Обработчики сами ловят `HepError` и отвечают его `message` (или конкретным русским текстом: «Задание уже обработано» для `task_unavailable`).
+
 ## Предусловия из незавершённых задач
 
 Строить через `tests/helpers.make_task` / `make_draft` (T13), а не вызовом ещё не готовых функций:
@@ -45,6 +50,8 @@ verify: pytest -q tests/test_dispatcher_bot.py
 - `test_grant_then_offer_arrives` — `/grant @qa dev.qa` → `ui_test` предлагается этому человеку.
 - `test_verify_and_deprecate_commands`.
 - `test_resolve_command_and_buttons`.
+- `test_non_dispatcher_cannot_press_dispatcher_buttons` — обычный исполнитель нажимает `dp:<id>:ok`, `dp:<id>:no`, `dr:<id>:executor`, `tv:<ref>` и шлёт текст в ожидании `reject_reason`: отказ, задача и шаблон не изменились, `hep.core.dispatch` не вызывался.
+- `test_username_looking_like_chat_id_is_not_dispatcher` (R10).
 
 ## Нельзя
 

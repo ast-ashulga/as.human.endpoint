@@ -27,7 +27,8 @@ verify: pytest -q tests/test_events.py
 1. `eligible_executors(conn, task, cfg)`: все `doc('executor')`, у которых: навыки из `assessed.skills` (диспетчер — все); `route_to` не задан или совпадает (`@username` без учёта регистра или `tg<id>`); нет в `task.excluded`; нет задачи в `accepted`.
 2. `dispatcher_ids(conn, cfg)` — зарегистрированные исполнители, для которых `is_dispatcher`.
 3. `principal_recipient(conn, mandate)` — `principal.telegram` → зарегистрированный исполнитель; `None`, если нет телеграма или он не писал боту.
-4. `emit(conn, kind, task, data, recipients=None, cfg=None)` — получатели по таблице; `store.event_insert`.
+4. `emit(conn, kind, task, data, recipients=None, cfg=None)` — получатели по таблице; `store.event_insert`. Явно переданный `recipients` (в том числе пустой) всегда главнее вычисленного: так T23 шлёт `task.timeout` исполнителю, у которого уже обнулён `executor_id`.
+5. Реализация T06 даёт `task.disputed` и `task.refunded` только исполнителю задачи (`task.executor_id`). Дописать **диспетчеров**: получатели обоих видов — исполнитель (если есть) и `dispatcher_ids(conn, cfg)` без дублей (`contracts.md` §8 «События»). Остальные виды (`pending`, `submitted`, `rejected`, `aborted`, `template.created`) в T06 пусты — заполнить по таблице.
 
 
 ## Предусловия из незавершённых задач
@@ -42,6 +43,8 @@ verify: pytest -q tests/test_events.py
 - `test_offered_skips_busy_and_excluded`.
 - `test_submitted_to_principal_only_if_configured` — без `principal_tg` получателей нет (критерий №11).
 - `test_disputed_to_executor_and_dispatchers`.
+- `test_refunded_to_executor_and_dispatchers` — и `task.disputed`, и `task.refunded`; человек, который и исполнитель, и диспетчер, получает одну доставку, а не две.
+- `test_explicit_recipients_override_default`.
 - `test_rejected_and_aborted_no_recipients`.
 - `test_template_created_to_dispatchers`.
 

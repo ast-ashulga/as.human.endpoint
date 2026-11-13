@@ -40,6 +40,12 @@ verify: pytest -q tests/test_principal_bot.py
 5. `/review` (роль `principal`) — задачи в `submitted` по мандатам, где этот человек принципал, с теми же кнопками.
 
 
+## Проверка роли (R17, R18; граница доверия)
+
+- Кнопки `pr:<id>:…` и ожидание `principal_comment` — `@callback`/`@awaiting`, маршрутизатор роль у них **не проверяет**. Первой строкой каждого обработчика проверьте `app.is_principal(ctx.conn, ctx.executor)` (диспетчер принципалом автоматически не считается) и что `<id>` — задача мандата, где этот человек принципал; иначе — «Это действие вам недоступно» и **никаких вызовов `core.review_task`**. Команда `/review` защищена `role='principal'` маршрутизатором.
+- Обработчики сами ловят `HepError` (`nothing_to_review` → пункт 4, `redo_limit`, `task_not_found`, `mandate_*`) и отвечают конкретным русским сообщением.
+- Рендерер `task.submitted` — функция `renderer(conn, cfg, event, recipient, ctx)` (`contracts.md` §9, R21).
+
 ## Предусловия из незавершённых задач
 
 Строить через `tests/helpers.make_task` / `make_draft` (T13), а не вызовом ещё не готовых функций:
@@ -52,6 +58,8 @@ verify: pytest -q tests/test_principal_bot.py
 - `test_principal_redo_requires_comment_text`.
 - `test_agent_decided_first_button_says_so`.
 - `test_no_principal_tg_no_message`.
+- `test_non_principal_cannot_press_pr_buttons` — посторонний исполнитель и диспетчер (не принципал) нажимают `pr:<id>:acc` / `redo` / `disp` и шлют текст в ожидании `principal_comment`: отказ, `core.review_task` не вызван, задача не изменилась.
+- `test_username_looking_like_chat_id_is_not_principal` (R10) — ник `tg<id>` принципала не даёт его прав.
 
 ## Журнал
 

@@ -32,10 +32,10 @@ verify: pytest -q tests/test_lifecycle.py
   1. `ever_submitted` → `submitted` с прежним результатом, `redo_count = redo_limit` (доработок больше нет), `review_by = deadlines.review_by(now, …)` → `'returned'`;
   2. `route_to` задан → `expire` → `'closed'`;
   3. иначе `requeue` → `'requeued'`.
-- `timeout(conn, task)` (для T22): то же, что `abort` с причиной «срок вышел», но событие `task.timeout {outcome}` вместо `task.aborted`.
+- `timeout(conn, task)` (для T22): то же, что `abort` с причиной «срок вышел», но событие `task.timeout {outcome}` вместо `task.aborted`. Получателя события — исполнителя — вычислять **до** того, как `executor_id` обнуляется (`requeue`, закрытие адресной), и передавать в `emit(..., recipients=[executor_id])` явно: иначе по умолчанию (`task.executor_id`) список окажется пустым (R16). `finish_refund` не принимает `cfg`: события возврата читают `HEP_*` из окружения, тест с нестандартным `Config` задаёт `HEP_*` или передаёт `recipients`.
 - `requeue(conn, task)`: если `reassign_count >= 2` → `expire`; иначе `offered`, `executor_id = NULL`, `excluded += [исполнитель]`, `reassign_count += 1`, `accept_by = deadlines.accept_by(now, …)`, событие `task.offered`.
 - `expire(conn, task, note)` → `_task.finish_refund(to='expired')`.
-- `cancel_task(agent_id, task_id, reason)`: из `pending`, `offered`, `accepted` и только при `ever_submitted == 0`; иначе `too_late` (в том числе во время доработки). Возврат → `cancelled`, событие `task.cancelled` исполнителю, если был.
+- `cancel_task(agent_id, task_id, reason)`: из `pending`, `offered`, `accepted` и только при `ever_submitted == 0`; иначе `too_late` (в том числе во время доработки). Мандат проверяется вариантом без шагов «отозван»/«истёк» (T20): отозванный или истёкший мандат не мешает отменить свою открытую задачу. Возврат → `cancelled`, событие `task.cancelled` исполнителю, если был.
 - `submit(executor_id, task_id, result)`: только `accepted` этого исполнителя; `slots.check_result(lenient=cfg.geo_lenient)` → `bad_result`; `result`, `submitted_at`, `ever_submitted = 1`, `review_by`; событие `task.submitted`.
 - `available_tasks`, `my_tasks` — как в T14, плюс фильтры: `excluded`, навыки, `route_to`. (`executor_view` — в `views.py`, T26.)
 

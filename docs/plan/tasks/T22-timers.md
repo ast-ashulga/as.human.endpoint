@@ -33,6 +33,7 @@ verify: pytest -q tests/test_timers.py
 | `submitted` | `now ≥ review_by` | `review.auto_settle` → `settled`, `decided_by: 'auto'` |
 | `disputed` | `now ≥ deadline_at` | `review.dispute_deadline` → `settled` в пользу исполнителя |
 
+- Статус мандата (`revoked`, `valid_until` в прошлом) таймеры не останавливает: открытые задачи истекают, автоприёмка и возврат идут как обычно (`mandate.settle/release` статус не проверяют), `apply_due` в `get_task` и `cancel_task` работает при отозванном мандате (см. T20).
 - `sweep`: выбрать кандидатов индексами (`state, accept_by`), (`state, complete_by`), (`state, review_by`), (`state, deadline_at`) — `WHERE … <= now`; по каждой задаче `apply_due` в своей транзакции. Возвращает число изменённых задач.
 - `apply_due` вызывается внутри уже открытой транзакции вызывающего.
 - Повторный `sweep` без сдвига часов ничего не меняет.
@@ -49,6 +50,7 @@ verify: pytest -q tests/test_timers.py
 - `test_dispute_unresolved_settles_for_executor`.
 - `test_lazy_on_get_task` — без `sweep`, `core.get_task` после истечения уже видит `expired`.
 - `test_sweep_idempotent`.
+- `test_revoked_mandate_does_not_block_timers` — мандат отозван, `accept_by` прошёл: задача `expired`, возврат идёт, `reserved` вернулся в ноль.
 
 ## Нельзя
 

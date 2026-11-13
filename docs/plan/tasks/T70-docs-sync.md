@@ -21,7 +21,7 @@ verify: python3 docs/plan/board.py --check
 
 1. `docs/implementation-plan.md`, раздел «Раскладка репозитория» (`:82-108`): заменить на раскладку из `docs/plan/contracts.md` §1 (кратко, без комментариев о заморозке). Раздел «Хранилище» (`:60-68`): дописать в строку `task` колонки из `docs/plan/contracts.md` §4 («Колонки task сверх перечисленных…»), в строку `doc` — что `dialog` хранит прогресс диалога.
 2. `README.md`: раздел «Запуск» — venv, `pip install -r requirements.txt`, `.env` из `.env.example`, `python -m hep.cli init`, `python -m hep.cli bot`, подключение MCP в Claude Code и Cursor (команды из `docs/agent-interface.md:9-11`), `pytest -q`. Ссылка на `docs/plan/` для разработчиков.
-3. `examples/cursor-mcp.json` — секция `mcpServers.humanendpoint` с `command` (путь к python из venv — плейсхолдер), `args: ["-m", "hep.mcp_server"]`, `env: {HEP_AGENT_ID: "cursor"}`.
+3. `examples/cursor-mcp.json` — секция `mcpServers.humanendpoint` с `command` (путь к python из venv — плейсхолдер), `args: ["-m", "hep.mcp_server"]`, `env: {HEP_AGENT_ID: "cursor", PYTHONPATH: "<абсолютный путь к репозиторию>"}` — без `PYTHONPATH` сервер не импортирует `hep`, когда клиент запускает его из каталога другого проекта (см. `docs/agent-interface.md`, «Подключение»).
 4. `examples/agent-playbook.md` — плейбук из `docs/examples.md:84-111` отдельным файлом (с пометкой заменить `@andrey`).
 5. `.env.example` — сверить со списком `docs/implementation-plan.md:130-141`.
 6. `CLAUDE.md` — статус «код есть»; строка о `docs/plan/` (доска, контракты, карточки).

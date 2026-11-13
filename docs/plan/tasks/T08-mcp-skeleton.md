@@ -8,12 +8,14 @@ status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
-depends_on: [T14]
+depends_on: [T14, T07]
 files: [hep/mcp_server.py, hep/mcp_tools/__init__.py, hep/mcp_tools/common.py, hep/mcp_tools/human.py, hep/mcp_tools/tasks.py, tests/test_mcp_skeleton.py]
 verify: pytest -q tests/test_mcp_skeleton.py
 ---
 
 ## Цель
+
+_Уточнение после реализации (R2, R20): тесты T08 готовят базу через `hep.setup.init` (T07), поэтому T07 — зависимость. Установленный `mcp` 2.x: `Server(name, instructions=…, on_list_tools=…, on_call_tool=…)`, типы `mcp.types` (snake_case), в `requirements.txt` — `mcp>=2`; неизвестные аргументы инструмента (до T50 — `wait_seconds`, `include_photos`) дают `bad_input`._
 
 `python -m hep.mcp_server` по stdio отдаёт четыре инструмента скелета. Главный риск этапа 1 — как клиенты передают `template` (строка, объект, объект строкой), поэтому разбор `template` делается здесь сразу правильно.
 

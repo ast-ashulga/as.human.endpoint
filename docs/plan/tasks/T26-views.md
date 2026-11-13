@@ -31,7 +31,7 @@ verify: pytest -q tests/test_views.py
    - `submitted` — «проверьте result (фото — get_task с include_photos: true) и вызовите review_task: accept, redo (только если результат неполный) или dispute»; если доработок не осталось — без `redo`;
    - `disputed` — «спор решает диспетчер до <deadline_at>»;
    - конечные — «задача завершена».
-3. `get_task`, `list_tasks(state=str|list, template=id, limit≤100)` — краткий вид `{task_id, template: {ref}, state, reward, parent_task, created_at, updated_at, deadline_at, executor}`.
+3. `get_task`, `list_tasks(state=str|list, template=id, limit≤100)` — краткий вид `{task_id, template: {ref}, state, reward, parent_task, created_at, updated_at, deadline_at, executor}`. Мандат проверяется вариантом без шагов «отозван»/«истёк» (T20): отозванный или истёкший мандат не мешает читать свои задачи.
 4. `executor_view(conn, task_id)` — для бота: `title`, `brief`, `slots`, `rendered`, `reward`, `net`, `accept_by`, `complete_by`, `review_by`, `principal_name`, `prohibited`, флаги `is_draft`, `draft_to_dispatcher`, `parent_task`, `redo_comment`.
 5. `task_photos(conn, task_id) -> list[Path]` — пути всех фото результата, не больше 12.
 

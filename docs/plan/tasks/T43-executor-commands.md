@@ -34,6 +34,12 @@ verify: pytest -q tests/test_executor_commands.py
 8. `/help` — короткая справка: что это прототип HaaT, задания дают ИИ-агенты, хаатики — внутренняя валюта, не деньги; список команд.
 
 
+## Доступ и ошибки обработчиков (R17, R18; `contracts.md` §9)
+
+- Маршрутизатор проверяет роль только у `@command`. Кнопки `my`, `abort`, `abr` и ожидание `abort_other` — `@callback`/`@awaiting`: роль не проверяется, поэтому они действуют **только на задания самого нажавшего**. Первым делом сверьте задание со своими (`core.my_tasks` / `core.abort`, который отвергает чужое задание `forbidden`); `task_id` из `callback_data` ничему не доверяйте.
+- Обработчики сами ловят `HepError` и отвечают конкретным русским сообщением (например, `task_unavailable`/`forbidden` → «Задание уже недоступно»); общего «Что-то пошло не так» от маршрутизатора быть не должно.
+- Тест с посторонним пользователем: `test_foreign_user_cannot_abort_or_continue` — другой исполнитель нажимает `abort:<id>` / `abr:<id>:0` / `my:<id>` чужого задания и получает отказ, состояние задачи не меняется.
+
 ## Предусловия из незавершённых задач
 
 Строить через `tests/helpers.make_task` / `make_draft` (T13), а не вызовом ещё не готовых функций:
@@ -48,6 +54,7 @@ verify: pytest -q tests/test_executor_commands.py
 - `test_aborter_not_offered_again` — через `/tasks` (`available_tasks`), не через рассылку предложений (это T25).
 - `test_wallet_after_settle`.
 - `test_busy_cannot_take_second` — «Сначала сдайте текущее задание…».
+- `test_foreign_user_cannot_abort_or_continue` — см. «Доступ и ошибки обработчиков».
 
 ## Нельзя
 

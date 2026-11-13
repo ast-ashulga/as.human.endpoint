@@ -67,12 +67,13 @@ examples/                ← mcp.json для Cursor, плейбук агента
 
 ## 2. Общие правила кода
 
-- Python 3.10+, зависимости только `mcp`, `jsonschema`, `pyyaml`, `pytest`. Без ORM, без async (кроме `mcp_server.py`).
+- Python 3.10+, зависимости только `mcp>=2`, `jsonschema`, `pyyaml`, `pytest`. Нижняя граница `mcp>=2` (в `requirements.txt`) — не формальность: установленный `mcp` 2.x имеет другой низкоуровневый API (`Server(..., on_list_tools=, on_call_tool=)`, типы в `mcp.types`, поля snake_case), код под 1.x не запустится (R20). Без ORM, без async (кроме `mcp_server.py`).
 - Все времена — `datetime` с `tzinfo=UTC` внутри, строки ISO 8601 с `+00:00` в базе и ответах. Текущее время — **только** `hep.clock.now()`: никогда `datetime.now()` напрямую.
 - Все суммы — `int` хаатиков. `float` для денег запрещён.
 - Ошибки предметной области — только `raise HepError(code, message_ru, details)`. Сообщения — по-русски.
 - JSON в базе: `json.dumps(obj, ensure_ascii=False, sort_keys=True)`.
-- **Транзакции.** Публичные функции `hep.core.*` и `hep.core.dispatch.*` сами открывают транзакцию: `with store.tx(conn): …`. Функции нижнего уровня (`store.*` кроме `tx`, `templates.*`, `drafts.*`, `haatpay.*`, `core.events.emit`, `core._task.*`) **не** открывают транзакцию и ожидают, что вызваны внутри неё. Вложенный `store.tx` внутри открытой транзакции не открывает новую (счётчик глубины).
+- **Транзакции.** Публичные функции `hep.core.*` и `hep.core.dispatch.*` сами открывают транзакцию: `with store.tx(conn): …`. Функции нижнего уровня (`store.*` кроме `tx`, `templates.*`, `drafts.*`, `haatpay.*`, `core.events.emit`, `core._task.*`) **не** открывают транзакцию и ожидают, что вызваны внутри неё. Вложенный `store.tx` внутри открытой транзакции не открывает новую (счётчик глубины): **савепойнтов нет**, поэтому в коде ядра и бота нельзя ловить и глотать исключение из вложенного вызова ядра внутри внешней транзакции и продолжать — записи вложенного вызова уйдут в коммит (R11).
+- **Нижний уровень вне транзакции — `RuntimeError`.** `_task.save`, `_task.transition`, `_task.finish_payout`, `_task.finish_refund`, `events.emit`, `mandate.reserve/settle/release` и все `haatpay.*` бросают `RuntimeError`, если соединение не в `store.tx` (R14, R16): это ошибка программиста, а не `HepError`. Вызывающий (ядро) и тесты оборачивают вызовы в `with store.tx(conn):`.
 - Ленивые таймеры: любая публичная функция ядра, которая читает или меняет конкретную задачу, сначала вызывает `timers.apply_due(conn, task_id)` внутри своей транзакции.
 - Граница доверия: `hep.core.dispatch` импортируют только модули `hep/bot/`. В `hep/cli/` и `hep/mcp_tools/` его импорт запрещён; тест `tests/test_trust_boundary.py` (T01) проверяет это по исходникам.
 - Тексты бота — по-русски, сообщения отправляются **без** `parse_mode`: подстановки из `input` всегда простой текст.
@@ -410,7 +411,7 @@ def expand(inline: dict, principal_id: str, id: str, cfg: Config) -> dict
 
 ## 7. ХаатПэй — `hep/haatpay.py`
 
-Все функции — внутри транзакции вызывающего. Объекты — как в `docs/haatpay.md`, хранятся в `doc` (`deal`, `payment`, `payout`, `refund`). Суммы в объектах — `{"value": int, "currency": "HAT"}`, `test: true`.
+Все функции — внутри транзакции вызывающего: собственную `store.tx` они **не** открывают, а вне транзакции бросают `RuntimeError` (R14). Объекты — как в `docs/haatpay.md`, хранятся в `doc` (`deal`, `payment`, `payout`, `refund`). Суммы в объектах — `{"value": int, "currency": "HAT"}`, `test: true`.
 
 ```python
 FEE_ACCOUNT = "fee:haat"; EMISSION = "emission"
@@ -432,6 +433,8 @@ def audit(conn) -> dict
 ```
 
 `pay.*` события пишутся через `store.event_insert(..., recipients=[])` — в бот не доставляются.
+
+**Ключи идемпотентности — по виду операции (R14):** оплата `pay:<task_id>` (её делает `core.human`), выплата `payout:<task_id>`, возврат `refund:<task_id>` (их — `_task.finish_*`). Повтор того же ключа с теми же параметрами возвращает прежний объект; тот же ключ с другим видом операции или параметрами → `HepError('idempotency_conflict')`. Кошельки — только `principal:<id>` и `executor:<id>` (иначе `bad_state`); сумма операции ≤ 10**12; комиссия `gross * pct // 100`.
 
 ## 8. Ядро — `hep/core`
 
@@ -463,17 +466,27 @@ def audit(conn) -> dict
 TERMINAL = {"settled", "refunded", "rejected", "cancelled", "expired"}
 def load(conn, task_id) -> dict | None       # строка task с JSON-полями, разобранными в dict/list
 def load_for_mandate(conn, task_id, mandate_id) -> dict   # чужая/нет → task_not_found
-def save(conn, task: dict) -> None           # пишет все поля, updated_at = now
+def save(conn, task: dict) -> None           # upsert: пишет все поля, updated_at = now; у существующей строки НЕ меняет state
 def transition(conn, task: dict, to: str, *, actor: str, note: str = "", expect: str | tuple | None = None) -> dict
     """UPDATE … SET state=? WHERE id=? AND state IN (expect) — условный; 0 строк → HepError('task_unavailable').
-    Добавляет запись в history. Возвращает обновлённую задачу."""
+    expect=None → состояние словаря на момент загрузки. Выход из конечного состояния → task_unavailable.
+    Пишет все поля словаря (поэтому T23 меняет executor_id, accept_by вместе с переходом); добавляет запись в history.
+    Возвращает обновлённую задачу."""
 def finish_payout(conn, task: dict, *, decided_by: str, actor: str, cfg, note: str = "") -> dict
-    """Конечный переход в settled: haatpay.create_payout(idem_key=f'payout:{task_id}') → mandate.settle →
-    transition('settled') → decided_by, extra.payout → событие task.settled {net, fee, decided_by}."""
+    """Конечный переход в settled из submitted | disputed. Порядок (R15), всё в одной tx:
+    1) условный transition('settled') → 2) haatpay.create_payout(idem_key=f'payout:{task_id}') →
+    3) mandate.settle(gross из ответа ХаатПэй) → decided_by, extra.payout {id, gross, fee, net} →
+    событие task.settled {net, fee, decided_by}. Нет executor_id → bad_state."""
 def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None) -> dict
-    """Конечный переход с возвратом: to ∈ {expired, cancelled, rejected, refunded}.
-    haatpay.create_refund(idem_key=f'refund:{task_id}') → mandate.release → transition(to) → событие task.<to> (data)."""
+    """Конечный переход с возвратом: to ∈ {expired, cancelled, rejected, refunded}. Откуда: expired/cancelled — из
+    pending | offered | accepted; rejected — из pending; refunded — из disputed; иначе task_unavailable (деньги не двигаются).
+    Порядок (R15), одна tx: 1) условный transition(to) → 2) haatpay.create_refund(idem_key=f'refund:{task_id}') →
+    3) mandate.release(amount из ответа) → extra.refund {id, amount} → событие task.<to> (data).
+    У finish_refund нет cfg: получатели события берутся из окружения (HEP_*); тест с нестандартным Config
+    передаёт recipients явно или выставляет HEP_* (R16)."""
 ```
+
+**Правила `_task` (R15, R16).** Порядок «сначала условный переход, потом деньги, потом `mandate.settle/release`» — внутри одной транзакции эквивалентен прежнему «деньги → переход», но повторный или запоздалый вызов падает с `task_unavailable` до движения денег. `save` не меняет `state` существующей строки: состояние двигают только `transition`/`finish_*` (иначе `save` устаревшей копии «открывал» бы закрытую задачу и позволял второй `settle`). Словарь задачи нужно загружать в той же `store.tx`, где он сохраняется или переводится; копию из прежней транзакции использовать нельзя. `settle`/`release` двигают ledger ровно на сумму, фактически ушедшую из сделки; расхождение с резервом → `bad_state` и откат.
 
 ### `core/executors.py` (T06)
 
@@ -488,6 +501,22 @@ def set_skills(conn, executor_id, skills: list[str]) -> dict     # добавл�
 def list_executors(conn) -> list[dict]
 def busy_task(conn, executor_id) -> str | None           # id задачи в accepted
 ```
+
+### `core/mandate.py` (T06; `get_mandate` — T20)
+
+```python
+load_checked(conn, mandate_id, agent_id, *, cfg=None) -> dict      # документ мандата
+    # mandate_id=None → cfg.mandate (HEP_MANDATE; без cfg окружение читает load_config())
+    # порядок: no_mandate → mandate_revoked (status != 'active') → mandate_expired → agent_mismatch
+    # пустой/нестроковый agent_id и мандат без поля agent → agent_mismatch (даже при agent == '*')
+check_template(mandate: dict, template_id: str, is_draft: bool) -> None   # template_denied → drafts_denied
+check_budget(mandate: dict, reward: int) -> None                          # over_limit → no_budget
+reserve(conn, mandate_id: str | None, amount: int, *, cfg=None) -> dict   # reserved += amount
+settle(conn, mandate_id: str | None, amount: int, *, cfg=None) -> dict    # reserved -= amount, spent += amount; reserved < amount → bad_state
+release(conn, mandate_id: str | None, amount: int, *, cfg=None) -> dict   # reserved -= amount; reserved < amount → bad_state
+```
+
+`mandate_id=None` во всех четырёх последних — мандат из `HEP_MANDATE`. `amount` — целое ≥ 1 (иначе `bad_amount`). `reserve/settle/release` требуют открытой `store.tx` (иначе `RuntimeError`), статус и срок мандата не проверяют (открытые сделки закрываются всегда) и сами **лимиты не проверяют**: вызывающий делает `check_budget`, затем `reserve` в одной транзакции (R16). `load_checked` и `check_*` ничего не пишут. `valid_until` включительно (`now > valid_until` → истёк; непонятное значение — как истёкший, `None` — бессрочный); не заданный лимит не ограничивает; нет масок `templates` — ничего не разрешено; `allow_drafts` не `True` — черновики запрещены.
 
 ### `core/deadlines.py` (T06, заморожен) — `docs/protocol.md#сроки`
 
@@ -533,6 +562,14 @@ def executor_view(conn, task_id) -> dict                                   # з�
 def sweep(conn, cfg=None) -> int                                           # timers.py; число изменённых задач
 ```
 
+**Уточнения по реализации T14 (этап 1).**
+
+- `human()`: `idempotency_key` не передан → ядро само генерирует `uuid.uuid4().hex` (колонка `task.idempotency_key` `NOT NULL`, а MCP-аргумент необязателен; R3). Область идемпотентности — мандат `(mandate_id, idempotency_key)`, не агент. Ключ оплаты ХаатПэй — `pay:<task_id>` (не `task:<id>`; R14). Порядок: проверка конверта (типы) → одна `store.tx`: `mandate.load_checked` → идемпотентность → шаблон → `mandate.check_template` → `input_schema` → `slots.render` → награда → `route_to` → `parent_task` → `mandate.check_budget` → `haatpay.create_payment` → строка `task` → `mandate.reserve` → `events.emit('task.offered')`. **Шаг `moderation.check_rendered` (стоп-лист) в `human()` пока не вызывается** (заглушка T31 бросает `NotImplementedError`): его добавляют T21/T31, пока же `input_rejected` не выдаётся. Шаблон не в статусе `verified` и описание на месте — `not_implemented`/`bad_template` до T21/T23.
+- `cancel_task` допустима и из `pending` (`protocol.md` старше карточки T14); повторная отмена уже отменённой задачи идемпотентна, другое закрытое или сданное состояние → `too_late`.
+- `executor_view(conn, task_id)` и `views.view_for_executor` **не делают авторизации** (R19): они только собирают вид. Бот показывает текст задания только исполнителю, которому оно предложено (`available_tasks` / `eligible_executors`) или которому оно принадлежит (`my_tasks`); «Взять» обязан идти через `core.take` (он проверяет навыки, `route_to`, занятость) и не рендерит детали недоступному. Функции без `cfg` (`get_task`, `cancel_task`, `executor_view`) читают `HEP_*` из окружения.
+- `get_task`/`cancel_task` проходят `mandate.load_checked`, поэтому отозванный или истёкший мандат пока блокирует и их; T20/T22 пересматривают это (закрытие и чтение открытых задач не должны зависеть от статуса мандата). `available_tasks` открывает write-транзакцию и стоит O(задач × исполнителей) — для прототипа допустимо.
+- Имена исполнителей наружу — только псевдонимом (`history.actor` пишется псевдонимом; `agent_view` подменяет любой `actor` вида `tg<цифры>`).
+
 `hep/core/dispatch.py` (**не** реэкспортируется фасадом):
 
 ```python
@@ -574,6 +611,8 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |
 | `template.created` | `{ref, agent_id}` | диспетчеры |
 | `pay.*` | объект ХаатПэй | никому |
+
+Реализация T06 даёт `task.redo|settled|cancelled|timeout|expired|disputed|refunded` только исполнителю задачи (если он есть), а `pending`, `submitted`, `rejected`, `aborted`, `template.created` — пустой список до T25. **Диспетчеров для `task.disputed`/`task.refunded` добавляет T25**; **T23, обнуляя `executor_id` до `task.timeout`, передаёт `recipients` явно** (иначе получатель пропадёт; R16). `emit` вне `store.tx` — `RuntimeError`; `cfg=None` читается из окружения только когда нужен (`task.offered`).
 
 ### Вид задачи для агента
 
@@ -629,9 +668,16 @@ class Ctx:
     def expect_text(self, kind: str, payload: dict) -> None    # следующий InText этого чата уйдёт обработчику @awaiting(kind)
 
 def command(name: str, role: str = "any")      # role: any | principal | dispatcher; чужая роль → «Команда недоступна»
-def callback(prefix: str)                      # InButton с data 'prefix:…'
-def awaiting(kind: str)                        # обработчик ожидаемого текста
-def renderer(kind: str)                        # notify: рендер события для получателя → список (text, buttons, photos)
+def callback(prefix: str)                      # InButton с data 'prefix:…'; роль НЕ проверяется (см. ниже)
+def awaiting(kind: str)                        # обработчик ожидаемого текста; роль НЕ проверяется
+def renderer(kind: str)                        # notify: рендер события для получателя
+# renderer(kind)-функция: fn(conn, cfg, event, recipient, ctx) -> [(text, buttons, photos), …]   (R21)
+#   event — строка store.pending_deliveries (event_id, kind, task_id, data, created_at); recipient — 'tg<chat_id>';
+#   ctx — обычный Ctx получателя, собранный notify.deliver_pending на эту доставку (executor из базы или минимальный
+#   словарь, is_dispatcher по R10, ev — синтетический Incoming из его чата, adapter — адаптер бота); благодаря ему
+#   T46 вызывает dialog.start_redo(ctx, …), а T45/T46 — dispatcher.dispute_message(ctx, task).
+#   Пустой список — слать нечего (доставка закрывается). Нет рендерера у вида события — доставка закрывается как
+#   пропущенная с записью в лог: рендерер должен быть зарегистрирован до первого шага бота с такой строкой в очереди.
 
 class Bot:
     def __init__(self, adapter, cfg, conn=None): ...
@@ -643,6 +689,8 @@ class Bot:
 HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "hep.bot.dispatcher", "hep.bot.notify"]
 ```
 
+**Роли и ошибки в обработчиках (R17, R18).** Маршрутизатор проверяет роль только у `@command(name, role)`. Обработчики `@callback` и `@awaiting` **обязаны проверять роль сами**, первой строкой: `ctx.is_dispatcher` (кнопки диспетчера `dp`, `dr`, `tv`; ожидания `reject_reason` и т. п.) и `app.is_principal(ctx.conn, ctx.executor)` (`pr`, `principal_comment`); `take`/`hide` — исполнитель, их проверяет `core.take`. Диспетчер принципалом автоматически не считается. На каждую такую кнопку нужен тест с пользователем без роли. Обработчики сами ловят `HepError` и отвечают конкретным русским сообщением («Задание уже занято»); маршрутизатор покажет только общее «Что-то пошло не так» и запишет ERROR с трейсбеком. Неизвестный префикс кнопки — всплывающая подсказка «Кнопка устарела». (На этап 2 возможно расширение `callback(prefix, role='any')`, обратно совместимое.) Условия доставки: `Bot.run_forever` ловит `TelegramError` (в т. ч. 409 Conflict) и `sqlite3.OperationalError`; апдейты после перезапуска могут повториться — обработчики терпят повтор текста, кнопки и фото; `callback_data` ≤ 64 байт; текст сообщения ≤ 4096 символов.
+
 Префиксы `callback_data` (уникальны, владелец — в скобках):
 
 | Префикс | Данные | Владелец |
@@ -650,9 +698,9 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 | `take`, `hide` | `take:<task_id>` | executor (T12) |
 | `my` | `my:<task_id>` — «▶️ Продолжить» | executor (T43) |
 | `abort`, `abr` | `abort:<task_id>`, `abr:<task_id>:<0-3>` — причина | executor (T43) |
-| `ch` | `ch:<task_id>:<slot_idx>:<option_idx>` | slot_ui/choice (T11) |
-| `ck` | `ck:<task_id>:<slot_idx>:<item_idx>:<y\|n>` | slot_ui/checklist (T42) |
-| `ph` | `ph:<task_id>:<slot_idx>:done\|skip` | slot_ui/photo (T40) |
+| `ch` | `ch:<task_id>:<slot_idx>:<option_idx>` | slot_ui/choice (T11); регистрирует dialog |
+| `ck` | `ck:<task_id>:<slot_idx>:<item_idx>:<y\|n>` | slot_ui/checklist (T42); регистрирует dialog |
+| `ph` | `ph:<task_id>:<slot_idx>:done\|skip` | slot_ui/photo (T40); регистрирует dialog |
 | `sk` | `sk:<task_id>:<slot_idx>` — «⏭ Пропустить» | dialog (T11) |
 | `sub`, `rst` | `sub:<task_id>`, `rst:<task_id>` — «📤 Сдать», «↩️ Заново» | dialog (T11) |
 | `pr` | `pr:<task_id>:acc\|redo\|disp` | principal (T44) |
@@ -664,6 +712,7 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 
 ```python
 TYPE = "photo"
+BUTTON_PREFIX = "ph"      # необязательно: префикс callback_data кнопок слота ('ch' — choice, 'ck' — checklist, 'ph' — photo)
 def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None
     """Показать prompt с номером [k/n] и кнопками. state — dialog['scratch'] этого слота (можно менять)."""
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]
@@ -672,7 +721,15 @@ def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str,
 def summary(slot: dict, value) -> str          # '3 фото', '✅ ❌ ✅', 'merged', начало текста…
 ```
 
-`dialog.py` (T11): `start(ctx, task_id)`, `on_input(ctx)`, `resume(ctx)`, реестр `SLOT_UI = {type: module}`; `on_input` проверяет значение ещё раз через `slots.check_value` перед записью в `answers`.
+**Экспорт модуля слота (контракт для T40–T42).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary` и, если у слота есть свои кнопки, необязательный `BUTTON_PREFIX`. **Модуль не регистрирует `@callback` для своего префикса**: это делает `dialog.py` (при загрузке слот-модулей `callback(BUTTON_PREFIX)`), иначе будет `ValueError: callback уже зарегистрирован`. Движок сам проверяет задание, фазу, индекс и тип слота, отсеивает устаревшие и чужие кнопки («Это уже неактуально») и передаёт нажатие в `handle(..., ev=InButton)`. Формат кнопки — `<prefix>:<task_id>:<slot_idx>[:…]`, `slot_idx` — номер среди активных слотов (`dialog['index']`). Значение проверяет движок (`slots.check_value`), поэтому модуль возвращает `('done', значение)` как есть и сам шлёт только подсказки о неверном типе ввода. Помощники в `slot_ui/__init__.py`: `header(task, idx)` («[k/n] »), `skip_row(task, idx)` (кнопка `sk:<task_id>:<idx>` для любого необязательного слота), `one_line(text, limit)`. Кнопки `sk`, `sub`, `rst` и `ch` регистрирует `dialog.py` (R7).
+
+`dialog.py` (T11): `start(ctx, task_id)`, `start_redo(ctx, task_id, comment)`, `on_input(ctx)`, `resume(ctx)`, реестр `SLOT_UI = {type: module}`; `on_input` проверяет значение ещё раз через `slots.check_value` перед записью в `answers`. Каждый ввод и кнопка перепроверяют задачу через `core.my_tasks` (только свои, R19).
+
+### Безопасность и границы доверия
+
+- **Диспетчеры и ники (R10).** `Config.dispatchers` смешивает идентификаторы чата (`tg<цифры>`) и ники. Вид адреса не смешивается: идентификатор чата исполнителя `tg<id>` сравнивается **только** с записями, подходящими под `^tg\d+$`; ник исполнителя — **только** с записями, под этот шаблон не подходящими; ник, сам подходящий под `^tg\d+$` (`@tg123`), ником не считается нигде — в `is_dispatcher`, `handle_is_dispatcher`, `dispatcher_ids`, `find_by_handle`, `route_to`, `eligible_executors`, `principal_recipient`, `app.is_principal`. Иначе пользователь с ником `tg123456` получил бы права владельца чата 123456.
+- **Только личные чаты (R12).** `TelegramAdapter.parse_update` принимает сообщения, правки и нажатия кнопок только из чатов `chat.type == "private"`; группы и каналы игнорируются. Личность — числовой `from.id` (в личном чате равен `chat.id`; при расхождении апдейт отбрасывается). Исполнитель, диспетчер и принципал определяются по числовому идентификатору `tg<id>`; ник — только по правилу выше.
+- **Граница диспетчера** — как в разделе 2: `hep.core.dispatch` импортирует только `hep/bot/`; в CLI и MCP его нет.
 
 ### MCP — `hep/mcp_tools/`
 
@@ -688,7 +745,9 @@ class ToolResult: data: dict; images: list[tuple[bytes, str]] = field(default_fa
 TOOLS: list[Tool]                     # __init__.py собирает из human, tasks, templates, mandate по порядку
 ```
 
-`mcp_server.py`: низкоуровневый `mcp.server.lowlevel.Server("humanendpoint", instructions=INSTRUCTIONS)`; `list_tools` → `TOOLS`; `call_tool` → handler в отдельном потоке (`anyio.to_thread`) со своим соединением; `HepError` → `CallToolResult(isError=True, content=[TextContent(json)])`; успех → `TextContent(json)` + `ImageContent` на каждую картинку. `agent_id = cfg.agent_id or 'mcp-agent'`.
+`Tool`, `ToolCtx`, `ToolResult` и `TOOLS` живут в `hep/mcp_tools/__init__.py`; модули-инструменты импортируют их оттуда (R6).
+
+`mcp_server.py`: низкоуровневый `mcp.server.lowlevel.Server("humanendpoint", instructions=INSTRUCTIONS)` (`mcp>=2`: обработчики передаются в конструктор — `on_list_tools=`, `on_call_tool=`; R20); `list_tools` → `TOOLS`; `call_tool` → handler в отдельном потоке (`anyio.to_thread`) со своим соединением; неизвестные аргументы инструмента (в т. ч. `wait_seconds`, `include_photos` до T50) и неизвестное имя инструмента → `bad_input` (результат `isError`, не протокольная ошибка); `template` разбирает `mcp_tools.common.parse_template`: объект как есть, строка с `{` после пробелов — `json.loads`, иная строка — ссылка; `HepError` → `CallToolResult(isError=True, content=[TextContent(json)])`; успех → `TextContent(json)` + `ImageContent` на каждую картинку. `agent_id = cfg.agent_id or 'mcp-agent'`.
 
 ### Консоль — `hep/cli/`
 

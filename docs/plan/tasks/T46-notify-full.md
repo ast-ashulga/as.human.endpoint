@@ -38,6 +38,13 @@ verify: pytest -q tests/test_notify.py
 - Отправка — без `parse_mode`; время — `clock.fmt_local(…, cfg.tz)`.
 
 
+## Сигнатура рендерера и доставка (R21, R13; `contracts.md` §9)
+
+- Каждый рендерер — `@renderer(kind)` функция **`renderer(conn, cfg, event, recipient, ctx)`** → список `(text, buttons, photos)`. `ctx` — обычный `Ctx` получателя, собранный `notify.deliver_pending` на эту доставку (T12): `ctx.executor`, `ctx.is_dispatcher`, `ctx.adapter`, синтетический `ctx.ev` из чата получателя. Через него вызывайте `dialog.start_redo(ctx, task_id, comment)` и `dispatcher.dispute_message(ctx, task)`. Старая 4-аргументная форма `(conn, cfg, event, recipient)` недействительна.
+- Вид события без рендерера доставка закрывает как пропущенное с записью в лог (событие теряется): зарегистрируйте рендереры для `task.redo`, `task.timeout`, `task.expired`, `task.disputed`, `task.refunded` (сейчас их нет).
+- `deliver_pending` после 5 неудач не по вине Telegram закрывает доставку как пропущенную (`notify.MAX_ATTEMPTS`); тексты ≤ 4096 символов, `callback_data` ≤ 64 байт (R13).
+- Получатели `task.disputed`/`task.refunded` для диспетчеров дописывает T25, `task.timeout` при обнулённом `executor_id` — T23 (явные `recipients`).
+
 ## Предусловия из незавершённых задач
 
 Строить через `tests/helpers.make_task` / `make_draft` (T13), а не вызовом ещё не готовых функций:

@@ -59,6 +59,10 @@ verify: pytest -q tests/test_moderation.py
 
 LLM-классификатор (0.1); внешние зависимости.
 
+## Кто вызывает
+
+`core.human()` (скелет T14) `moderation.check_rendered` **пока не вызывает**: `hep/core/create.py` — файл T21, не T31. T31 только реализует функции (до этого `check_rendered` бросал `NotImplementedError`); вызов в `human()` после `slots.render` добавляет T21 (шаг 5 его карточки). Не правьте `create.py` здесь.
+
 ## Журнал
 
 `docs/plan/journal/T31.md` — пишет исполнитель (карточку не правит).

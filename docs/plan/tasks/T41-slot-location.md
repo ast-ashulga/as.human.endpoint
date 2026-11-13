@@ -17,6 +17,8 @@ verify: pytest -q tests/test_slot_location.py
 
 Модуль `hep/bot/slot_ui/location.py` по интерфейсу «Слот в боте».
 
+**Экспорт модуля (контракт слота, `contracts.md` §9).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary`. У слота `location` нет собственных кнопок (`BUTTON_PREFIX` не нужен); `@callback` для `sk`/`ch`/`ck`/`ph` не регистрируйте — их регистрирует `dialog.py` (T11). Значение (`slots.check_value`) тоже проверяет движок: возвращайте `('done', значение)`, а сами шлите только подсказки о неверном типе ввода. Кнопка «⏭ Пропустить» для необязательного слота — `slot_ui.skip_row` (`sk:`), её обрабатывает движок.
+
 ## Прочитать
 
 - `docs/telegram-bot.md:72` (поведение), `docs/protocol.md:47`, `:285`, `:289` (lenient).

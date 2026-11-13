@@ -6,9 +6,11 @@ _Как ИИ-агент вызывает человека и работает с
 
 MCP-сервер `humanendpoint` работает по stdio на той же машине, что и бот, и использует ту же базу. В прототипе это Mac разработчика. Подключается как обычный MCP-сервер:
 
-- **Claude Code**: `claude mcp add humanendpoint -s user -- <python> -m hep.mcp_server`;
-- **Cursor**: `~/.cursor/mcp.json`, секция `mcpServers.humanendpoint`;
+- **Claude Code**: `claude mcp add humanendpoint -s user -e PYTHONPATH=<абсолютный путь к репозиторию> -- <репозиторий>/.venv/bin/python -m hep.mcp_server`;
+- **Cursor**: `~/.cursor/mcp.json`, секция `mcpServers.humanendpoint`: `"command": "<репозиторий>/.venv/bin/python"`, `"args": ["-m", "hep.mcp_server"]`, `"env": {"PYTHONPATH": "<репозиторий>", "HEP_AGENT_ID": "cursor"}`;
 - любой другой MCP-клиент — так же.
+
+**`PYTHONPATH` обязателен.** Пакет `hep` не устанавливается (нет `pyproject`), а клиент запускает сервер из каталога *другого* проекта: `python -m hep.mcp_server` находит `hep` только при рабочем каталоге в корне репозитория. `PYTHONPATH=<репозиторий>` снимает эту зависимость; интерпретатор берётся из `.venv` репозитория, где стоят `mcp`, `jsonschema`, `pyyaml` (нужен `mcp>=2`).
 
 Настройки сервера (переменные окружения):
 

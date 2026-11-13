@@ -22,7 +22,8 @@ verify: ручной чек-лист ниже
 1. `python -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 2. Бот у @BotFather, токен в `.env`: `HEP_TG_TOKEN`, `HEP_DISPATCHERS=<твой username>`, `HEP_PRINCIPAL_TG=@<ты>`.
 3. `.venv/bin/python -m hep.cli init`; `.venv/bin/python -m hep.cli bot` в отдельном терминале; написать боту `/start`.
-4. `claude mcp add humanendpoint -s user -- $(pwd)/.venv/bin/python -m hep.mcp_server`; для Cursor — `~/.cursor/mcp.json` (`docs/agent-interface.md:9-11`).
+4. `claude mcp add humanendpoint -s user -e PYTHONPATH=$(pwd) -- $(pwd)/.venv/bin/python -m hep.mcp_server` (команда выполняется из корня репозитория; `PYTHONPATH` обязателен: клиент запускает сервер из каталога другого проекта, а пакет `hep` не установлен, поэтому без него `import hep` падает). Для Cursor — `~/.cursor/mcp.json` с `"command": "<репозиторий>/.venv/bin/python"`, `"args": ["-m", "hep.mcp_server"]`, `"env": {"PYTHONPATH": "<репозиторий>", "HEP_AGENT_ID": "cursor"}` (`docs/agent-interface.md`, «Подключение»).
+5. Для живого прогона просить агента использовать **только** шаблон `hep.dev/review_merge@0.0.1`: остальные стартовые шаблоны требуют слотов `photo`, `location`, `checklist`, которых бот ещё не умеет (T40–T42), а `/abort` в боте пока не реализован (T43).
 
 ## Чек-лист
 
@@ -31,7 +32,7 @@ verify: ручной чек-лист ниже
 - [ ] «Взять» → choice → url → «Сдать».
 - [ ] Агент через `get_task` увидел `submitted`, принял; в Telegram «+18 ħ».
 - [ ] Перезапуск бота посреди слотов — диалог продолжился.
-- [ ] **Claude Code**: как пришёл `template` строкой; объектом; объектом, сериализованным в строку (попросить агента передать описание на месте) — записать в журнал.
+- [ ] **Claude Code**: как пришёл `template` строкой; объектом; объектом, сериализованным в строку (попросить агента передать описание на месте) — записать в журнал. Сервер сам форму не логирует (`parse_template` принимает все три молча), поэтому форму фиксирует человек по ответу агента и по тому, что `human` вернул; в скелете описание на месте даёт `bad_template` «появится в T21» — это нормально, важно, что строка разобрана как объект, а не как ссылка.
 - [ ] **Cursor**: то же самое — записать в журнал.
 - [ ] Записать всё, что неудобно или непонятно человеку или агенту.
 

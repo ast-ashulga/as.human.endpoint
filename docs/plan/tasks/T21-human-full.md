@@ -27,9 +27,9 @@ verify: pytest -q tests/test_human.py
 
 1. Конверт: типы аргументов; `template` строка или объект; `reward` — целое; иначе `bad_input`.
 2. `mandate.load_checked` (T20).
-3. Идемпотентность: `idempotency_key` нет → `'auto-' + new_id`; существующая задача мандата с этим ключом: тот же `request_hash` → вернуть её вид (`template.created: False`), иначе `idempotency_conflict`.
+3. Идемпотентность: `idempotency_key` нет → `uuid.uuid4().hex` (как в T14, R3; колонка `NOT NULL UNIQUE`); существующая задача мандата с этим ключом: тот же `request_hash` → вернуть её вид (`template.created: False`), иначе `idempotency_conflict`.
 4. Шаблон: строка → `templates.resolve(…, for_new_task=True)`; объект → `drafts.resolve_inline` (если черновик создан — событие `template.created` в конце). Затем `mandate.check_template(mandate, id, is_draft=status == 'draft')`.
-5. `input`: нет `input_schema` и `input` непустой → `bad_input` («у шаблона нет input_schema»); иначе `jsonschema` → `bad_input` с `details: {path, schema}`; `slots.render`; `moderation.check_rendered` → `input_rejected`.
+5. `input`: нет `input_schema` и `input` непустой → `bad_input` («у шаблона нет input_schema»); иначе `jsonschema` → `bad_input` с `details: {path, schema}`; `slots.render`; `moderation.check_rendered` → `input_rejected`. **Этот вызов нужно добавить в `human()`**: скелет T14 его не делает (заглушка T31 бросает `NotImplementedError`), поэтому без него стоп-лист не работает ни для одного `human`. T21 зависит от T31, так что к этому моменту `check_rendered` реализован; добавьте вызов и проверьте `test_stoplist_in_input_rejected` на шаблоне по ссылке.
 6. Условия:
    - награда: `fixed` — `reward` нет или равен `amount`, иначе `bad_reward`; `range` — без `reward` → `default`, вне `min..max` → `bad_reward`; черновик — коридор `cfg.draft_reward_*`;
    - риск черновика > R1 → `risk_not_allowed`;

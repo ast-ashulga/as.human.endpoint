@@ -25,7 +25,7 @@ verify: pytest -q tests/test_offers.py
 ## Сделать
 
 1. `notify.py`:
-   - `deliver_pending(bot)`: `store.pending_deliveries`; для каждой строки — `RENDERERS[kind](ctx, event)` → список сообщений `(text, buttons, photos)`; отправить; `mark_delivered`. Нет рендерера → `mark_delivered` без отправки (лог). Ошибка отправки → не отмечать, повторить на следующем шаге.
+   - `deliver_pending(bot)`: `store.pending_deliveries`; для каждой строки — `RENDERERS[kind](conn, cfg, event, recipient, ctx)` (R21; `ctx` — `Ctx` получателя, собранный `deliver_pending`) → список сообщений `(text, buttons, photos)`; отправить; `mark_delivered`. Нет рендерера → `mark_delivered` без отправки (лог). Ошибка отправки → не отмечать, повторить на следующем шаге.
    - Рендереры скелета: `task.offered` (текст предложения — функция `executor.offer_text` + кнопки), `task.settled` («✅ „<title>“ принято! +<net> ħ на кошелёк.»), `task.cancelled` («⛔ „<title>“ — отменено агентом: <reason>»).
 2. `executor.py`:
    - `offer_text(conn, task, cfg) -> str` — эмодзи-заголовок `🧭 <title>`, отрендеренный `brief`, «Награда: N ħ (на кошелёк M ħ после комиссии)», «Взять до: <accept_by по cfg.tz>», «Заказчик — ИИ-агент от имени: <principal.name>», «Нельзя: …» из `safety.prohibited` (если есть); пометки «🧪 новый тип задания», «🧪 Взяв задание, вы одобряете черновик», «🔁 продолжение задания tsk_…» по `docs/telegram-bot.md:57-60`.
