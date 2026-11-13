@@ -4,10 +4,10 @@ title: Слоты — чистые функции проверки, when, под
 wave: 1
 stage: 1
 lane: core
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T01]
 files: [hep/slots.py, tests/test_slots.py]
 verify: pytest -q tests/test_slots.py

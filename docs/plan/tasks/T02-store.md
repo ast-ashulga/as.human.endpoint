@@ -4,7 +4,7 @@ title: Хранилище SQLite — DDL, транзакции, doc, событ�
 wave: 1
 stage: 1
 lane: store
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

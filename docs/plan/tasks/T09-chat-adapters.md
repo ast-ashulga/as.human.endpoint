@@ -4,10 +4,10 @@ title: Адаптеры чата — Telegram (urllib, long polling) и фейк
 wave: 1
 stage: 1
 lane: bot
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T01]
 files: [hep/bot/adapter.py, hep/bot/telegram.py, tests/test_adapter.py, tests/fixtures/tg_updates.json]
 verify: pytest -q tests/test_adapter.py
