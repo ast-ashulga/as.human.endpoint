@@ -4,7 +4,7 @@ title: Консоль-скелет — init, bot, human, task, tasks
 wave: 1
 stage: 1
 lane: cli
-status: in_progress
+status: done
 model: haiku
 advisor: false
 owner: haiku-impl

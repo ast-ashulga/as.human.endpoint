@@ -4,10 +4,10 @@ title: MCP-сервер — скелет с human, get_task, review_task, cancel
 wave: 1
 stage: 1
 lane: mcp
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T14]
 files: [hep/mcp_server.py, hep/mcp_tools/__init__.py, hep/mcp_tools/common.py, hep/mcp_tools/human.py, hep/mcp_tools/tasks.py, tests/test_mcp_skeleton.py]
 verify: pytest -q tests/test_mcp_skeleton.py
