@@ -4,7 +4,7 @@ title: MCP-сервер — скелет с human, get_task, review_task, cancel
 wave: 1
 stage: 1
 lane: mcp
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

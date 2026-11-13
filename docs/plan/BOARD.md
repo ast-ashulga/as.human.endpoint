@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ████░░░░░░░░░░░░░░░░ 10/50 (20%)
+**Всего:** ████░░░░░░░░░░░░░░░░ 11/50 (22%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -11,7 +11,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна | Прогресс |
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
-| Волна 1 — ходячий скелет (этап 1) | `█████████████░░░░░░░ 9/14 (64%)` |
+| Волна 1 — ходячий скелет (этап 1) | `██████████████░░░░░░ 10/14 (71%)` |
 | Волна 2 — углубление (этапы 2–5) | `░░░░░░░░░░░░░░░░░░░░ 0/20 (0%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
@@ -22,11 +22,10 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- | --- | --- | --- | --- |
 | 🟦 | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | — |
 
-## 🟨 В работе (2)
+## 🟨 В работе (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | sonnet-impl |
 | 🟨 | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | sonnet-impl |
 
 ## 🟪 На ревью (0)
@@ -56,7 +55,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T05 | [ХаатПэй — сделки, двойная запись, выплата, возврат, аудит](tasks/T05-haatpay.md) | sonnet + advisor | T02 | sonnet-impl |
 | ✅ | T06 | [Ядро — основа (задача, сроки, исполнители, мандат, события, закрытие с деньгами)](tasks/T06-core-base.md) | opus + advisor | T02, T05 | sonnet-impl |
 | ✅ | T07 | [Консоль-скелет — init, bot, human, task, tasks](tasks/T07-cli-skeleton.md) | haiku | T14 | haiku-impl |
-| 🟨 | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | sonnet-impl |
+| ✅ | T08 | [MCP-сервер — скелет с human, get_task, review_task, cancel_task](tasks/T08-mcp-skeleton.md) | sonnet | T14 | sonnet-impl |
 | ✅ | T09 | [Адаптеры чата — Telegram (urllib, long polling) и фейк](tasks/T09-chat-adapters.md) | sonnet | T01 | sonnet-impl |
 | ✅ | T10 | [Бот — цикл, маршрутизатор, контекст, ожидание текста](tasks/T10-bot-app.md) | sonnet | T06, T09 | sonnet-impl |
 | 🟨 | T11 | [Бот — движок диалога по слотам и слоты text, url, choice](tasks/T11-dialog-engine.md) | opus + advisor | T10, T14 | sonnet-impl |
@@ -298,7 +297,7 @@ flowchart LR
   style T05 fill:#c8f7c5
   style T06 fill:#c8f7c5
   style T07 fill:#c8f7c5
-  style T08 fill:#fff3b0
+  style T08 fill:#c8f7c5
   style T09 fill:#c8f7c5
   style T10 fill:#c8f7c5
   style T11 fill:#fff3b0
