@@ -46,6 +46,7 @@ slots:
     type: checklist
     prompt: Пройдите шаги и отметьте каждый.
     items_from: steps
+    labels: {"yes": "✅ Работает", "no": "❌ Не работает"}
   - name: verdict
     type: choice
     prompt: Общий вердикт по фиче?
@@ -72,9 +73,9 @@ slots:
 reward: {currency: HAT, model: fixed, amount: 30}
 
 sla:
-  accept_within: P1D
+  accept_within: PT12H
   complete_within: PT12H
-  review_within: P1D
+  review_within: PT12H
 
 requires:
   skills: [dev.qa]

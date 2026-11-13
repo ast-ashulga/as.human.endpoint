@@ -2,16 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://humanendpoint.ru/schema/hep-template-0.0.json",
   "title": "HEP 0.0 — шаблон задачи (опубликованный)",
-  "description": "Содержимое шаблона. Статус (draft/verified/deprecated), видимость, владелец, отметка screened и статистика хранятся в базе шаблонов и сюда не входят. Описание шаблона на месте (в human и add_template) проверяется по #/$defs/inline_template.",
+  "description": "Содержимое шаблона. Статус (draft/verified/deprecated), видимость, владелец, отметка screened и статистика хранятся в базе шаблонов и сюда не входят. Описание шаблона на месте (в human) проверяется по #/$defs/inline_template.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["hep", "id", "version", "title", "description", "brief", "slots", "reward", "sla", "evidence", "safety"],
+  "required": ["hep", "id", "version", "title", "brief", "slots", "reward", "sla", "evidence", "safety"],
   "properties": {
     "hep": {"const": "0.0"},
     "id": {"$ref": "#/$defs/template_id"},
     "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
     "title": {"type": "string", "minLength": 3, "maxLength": 80},
-    "description": {"type": "string", "minLength": 40, "description": "Для агента и каталога: когда использовать и когда нет"},
+    "description": {"type": "string", "maxLength": 1000, "description": "Для агента и каталога: когда использовать и когда нет. У черновика может отсутствовать; для verified обязательно и не короче 40 символов — проверяют /verify и загрузка стартовых шаблонов"},
     "tags": {"$ref": "#/$defs/tags"},
     "input_schema": {"$ref": "#/$defs/input_schema"},
     "example_input": {"type": "object", "description": "Пример input: find_templates отдаёт его агенту как готовый пример вызова"},
@@ -82,6 +82,7 @@
     },
     "sla": {
       "type": "object",
+      "description": "Сумма accept_within + complete_within + review_within — не больше 48 часов: задача живёт не дольше 48 часов от создания. Сумму проверяет платформа (bad_template)",
       "additionalProperties": false,
       "required": ["accept_within", "complete_within", "review_within"],
       "properties": {
@@ -116,7 +117,13 @@
           }
         },
         "items": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "labels": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"yes": {"type": "string", "minLength": 1, "maxLength": 30}, "no": {"type": "string", "minLength": 1, "maxLength": 30}},
+          "description": "Только для checklist: подписи кнопок. По умолчанию «✅ Да» / «❌ Нет»"
+        },
         "items_from": {"type": "string", "description": "Путь в input к списку пунктов чек-листа"},
+        "live": {"type": "boolean", "description": "Только для location: true — принимается только живая трансляция геопозиции. По умолчанию false"},
         "near": {
           "type": "object", "additionalProperties": false,
           "properties": {
@@ -134,7 +141,7 @@
       ]
     },
     "inline_template": {
-      "title": "Описание шаблона на месте (human, add_template)",
+      "title": "Описание шаблона на месте (human)",
       "description": "Риск, доказательность, навыки и статус назначает платформа: агент их не задаёт",
       "type": "object",
       "additionalProperties": false,

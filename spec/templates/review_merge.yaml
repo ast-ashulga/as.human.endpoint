@@ -57,9 +57,9 @@ slots:
 reward: {currency: HAT, model: fixed, amount: 20}
 
 sla:
-  accept_within: P1D
-  complete_within: P1D
-  review_within: P1D
+  accept_within: PT12H
+  complete_within: PT12H
+  review_within: PT12H
 
 requires:
   skills: [dev.review]
