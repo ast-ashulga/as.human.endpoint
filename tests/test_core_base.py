@@ -241,6 +241,47 @@ def test_finish_payout_second_call_cannot_pay_twice(conn, cfg, frozen_clock):
     assert haatpay.audit(conn)["ok"]
 
 
+def test_save_never_changes_state_of_existing_task(conn, frozen_clock):
+    put_mandate(conn)
+    fund(conn)
+    make_task(conn, "t1", state="offered", executor_id=None, reward=10)
+    stale = _task.load(conn, "t1")
+    with store.tx(conn):
+        _task.transition(conn, _task.load(conn, "t1"), "cancelled", actor="a", expect="offered")
+    stale["extra"] = {"last_comment": "правка не про состояние"}
+    with store.tx(conn):
+        _task.save(conn, stale)                                              # устаревшая копия: state='offered'
+    row = _task.load(conn, "t1")
+    assert row["state"] == "cancelled"                                       # состояние меняет только transition
+    assert row["extra"] == {"last_comment": "правка не про состояние"}      # остальные поля save пишет
+    # новая строка получает начальное состояние из словаря
+    fresh = dict(row, id="t_new", idempotency_key="k-new", state="pending", history=[])
+    with store.tx(conn):
+        _task.save(conn, fresh)
+    assert _task.load(conn, "t_new")["state"] == "pending"
+
+
+def test_stale_save_cannot_reopen_task_for_double_settle(conn, cfg, frozen_clock):
+    put_mandate(conn)
+    fund(conn)
+    make_task(conn, "t1", state="submitted", reward=100)
+    make_task(conn, "t2", state="offered", reward=60, executor_id=None)       # чужой открытый резерв
+    stale = _task.load(conn, "t1")
+    with store.tx(conn):
+        _task.finish_payout(conn, _task.load(conn, "t1"), decided_by="agent", actor="a", cfg=cfg)
+    assert ledger(conn) == {"reserved": 60, "spent": 100}
+    with store.tx(conn):
+        _task.save(conn, stale)                                              # state='submitted' в копии
+    assert _task.load(conn, "t1")["state"] == "settled"
+    with pytest.raises(HepError) as ei:
+        with store.tx(conn):
+            _task.finish_payout(conn, stale, decided_by="agent", actor="a", cfg=cfg)
+    assert ei.value.code == "task_unavailable"
+    assert ledger(conn) == {"reserved": 60, "spent": 100}                    # spent не удвоен, резерв t2 цел
+    assert haatpay.balance(conn, "executor:tg1") == 90
+    assert haatpay.audit(conn)["ok"]
+
+
 def test_finish_payout_wrong_state_moves_no_money(conn, cfg, frozen_clock):
     put_mandate(conn)
     fund(conn)
@@ -353,6 +394,24 @@ def test_finish_refund_bad_target_and_double(conn, frozen_clock):
     assert ei.value.code == "task_unavailable"
     assert haatpay.balance(conn, "principal:demo") == 1000           # вернули ровно один раз
     assert ledger(conn) == {"reserved": 0, "spent": 0}
+
+
+def test_finish_refund_rolls_back_when_ledger_broken(conn, frozen_clock):
+    put_mandate(conn)
+    fund(conn)
+    make_task(conn, "t1", state="offered")
+    m = store.doc_get(conn, "mandate", MND)
+    m["ledger"]["reserved"] = 40
+    store.doc_put(conn, "mandate", MND, m)
+    with pytest.raises(HepError) as ei:
+        with store.tx(conn):
+            _task.finish_refund(conn, _task.load(conn, "t1"), to="cancelled", actor="a")
+    assert ei.value.code == "bad_state"
+    t = _task.load(conn, "t1")
+    assert t["state"] == "offered" and t["history"] == []
+    assert store.doc_get(conn, "deal", t["deal_id"])["status"] == "opened"
+    assert haatpay.balance(conn, "principal:demo") == 900
+    assert ledger(conn) == {"reserved": 40, "spent": 0}
 
 
 def test_finish_refund_events_recipients(conn, frozen_clock):
@@ -565,6 +624,20 @@ def test_mandate_checks_order(conn, frozen_clock):
     assert mandate.load_checked(conn, MND, "agent-1")["id"] == MND
     put_mandate(conn, agent="agent-1")
     assert mandate.load_checked(conn, MND, "agent-1")["agent"] == "agent-1"
+
+
+@pytest.mark.parametrize("agent_id", [None, ""])
+@pytest.mark.parametrize("mandate_agent", ["*", None, "agent-1"])
+def test_mandate_requires_nonempty_agent_id(conn, frozen_clock, agent_id, mandate_agent):
+    m = put_mandate(conn)
+    if mandate_agent is None:
+        del m["agent"]
+    else:
+        m["agent"] = mandate_agent
+    store.doc_put(conn, "mandate", MND, m)
+    with pytest.raises(HepError) as ei:
+        mandate.load_checked(conn, MND, agent_id)
+    assert ei.value.code == "agent_mismatch"
 
 
 def test_mandate_expiry_boundary_and_garbage(conn, frozen_clock):

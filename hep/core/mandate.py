@@ -53,7 +53,8 @@ def load_checked(conn, mandate_id, agent_id, *, cfg=None) -> dict:
             expired = True                                         # непонятный срок — не бессрочный
         if expired:
             raise HepError("mandate_expired", "Срок мандата истёк")
-    if m.get("agent") not in ("*", agent_id):   # нет поля agent — не «любой», а чужой
+    # агент обязателен; нет поля agent — не «любой», а чужой
+    if not agent_id or not isinstance(agent_id, str) or m.get("agent") not in ("*", agent_id):
         raise HepError("agent_mismatch", "Мандат выдан другому агенту")
     return m
 

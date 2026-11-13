@@ -70,8 +70,8 @@ def load_for_mandate(conn, task_id, mandate_id) -> dict:
 
 def save(conn, task: dict) -> None:
     """Пишет все поля (строка создаётся, если её ещё нет), `updated_at` = сейчас.
-    `datetime` в полях сроков превращается в строку ISO. Состояние здесь не защищено условием:
-    для смены состояния — `transition`."""
+    `datetime` в полях сроков превращается в строку ISO. Состояние у существующей строки `save`
+    НЕ меняет (при создании строки пишется начальное `state`): смена состояния — только `transition`."""
     _require_tx(conn, "save")
     task["updated_at"] = clock.iso(clock.now())
     values = {}
@@ -89,7 +89,9 @@ def save(conn, task: dict) -> None:
         values[key] = value
     columns = ", ".join(("id", *_COLUMNS))
     marks = ", ".join("?" for _ in range(len(_COLUMNS) + 1))
-    updates = ", ".join(f"{k} = excluded.{k}" for k in _COLUMNS)
+    # state в UPDATE не входит: состояние меняет только transition (условный UPDATE с проверкой);
+    # иначе save устаревшей копии «открыла бы» закрытую задачу заново (двойная выплата).
+    updates = ", ".join(f"{k} = excluded.{k}" for k in _COLUMNS if k != "state")
     conn.execute(
         f"INSERT INTO task ({columns}) VALUES ({marks}) ON CONFLICT(id) DO UPDATE SET {updates}",
         (task["id"], *(values[k] for k in _COLUMNS)),
