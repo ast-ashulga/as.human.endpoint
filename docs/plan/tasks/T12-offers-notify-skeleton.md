@@ -4,10 +4,10 @@ title: Бот — предложение задания, «Взять», дос�
 wave: 1
 stage: 1
 lane: bot
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T10, T11, T14]
 files: [hep/bot/executor.py, hep/bot/notify.py, tests/test_offers.py]
 verify: pytest -q tests/test_offers.py

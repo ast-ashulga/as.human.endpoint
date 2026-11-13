@@ -4,7 +4,7 @@ title: Бот — движок диалога по слотам и слоты te
 wave: 1
 stage: 1
 lane: bot
-status: in_progress
+status: done
 model: opus
 advisor: true
 owner: sonnet-impl
