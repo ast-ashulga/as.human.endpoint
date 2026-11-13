@@ -10,6 +10,8 @@
 """
 import asyncio
 import base64
+import concurrent.futures
+import contextlib
 import json
 import os
 import re
@@ -17,13 +19,14 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from hep import clock, haatpay, setup, slots, store, templates
 from hep.bot import app
 from hep.bot.adapter import FakeAdapter
-from hep.config import REPO_ROOT, Config
+from hep.config import REPO_ROOT, Config, load_config
 from hep.core import _task, deadlines, executors, mandate
 
 DISPATCHER_CHAT = 1
@@ -107,21 +110,26 @@ class McpClient:
 
     # --- жизненный цикл ---
     def start(self) -> "McpClient":
-        self.stderr_path.parent.mkdir(parents=True, exist_ok=True)
-        self._errlog = open(self.stderr_path, "w", encoding="utf-8")
-        self._loop = asyncio.new_event_loop()
-        self._thread = threading.Thread(target=self._loop.run_forever, name="mcp-client", daemon=True)
-        self._thread.start()
-        self._main = asyncio.run_coroutine_threadsafe(self._run(), self._loop)
-        deadline = self.timeout
-        while not self._ready.wait(0.1):
-            deadline -= 0.1
-            if self._main.done():
-                self._main.result()                     # сервер не стартовал: поднять исходную ошибку
-                raise RuntimeError("MCP-клиент завершился до initialize")
-            if deadline <= 0:
-                self.close()
-                raise TimeoutError("MCP-сервер не ответил на initialize")
+        """Запустить сервер и выполнить initialize. При любой неудаче (сервер умер до initialize, таймаут)
+        подпроцесс, поток и лог закрываются, исключение поднимается дальше."""
+        try:
+            self.stderr_path.parent.mkdir(parents=True, exist_ok=True)
+            self._errlog = open(self.stderr_path, "w", encoding="utf-8")
+            self._loop = asyncio.new_event_loop()
+            self._thread = threading.Thread(target=self._loop.run_forever, name="mcp-client", daemon=True)
+            self._thread.start()
+            self._main = asyncio.run_coroutine_threadsafe(self._run(), self._loop)
+            left = self.timeout
+            while not self._ready.wait(0.1):
+                left -= 0.1
+                if self._main.done():
+                    self._main.result()                 # сервер не стартовал: поднять исходную ошибку
+                    raise RuntimeError("MCP-клиент завершился до initialize")
+                if left <= 0:
+                    raise TimeoutError("MCP-сервер не ответил на initialize")
+        except BaseException:
+            self.close()
+            raise
         return self
 
     async def _run(self) -> None:
@@ -134,22 +142,28 @@ class McpClient:
                 await self._stop.wait()
 
     def close(self) -> None:
-        if self._loop is None:
+        """Остановить сервер и клиентский поток. Идемпотентно; не бросает исключений."""
+        loop, self._loop = self._loop, None
+        if loop is None:
             return
         try:
-            if self._stop is not None:
-                self._loop.call_soon_threadsafe(self._stop.set)
             if self._main is not None:
-                try:
-                    self._main.result(10)
-                except Exception:                       # noqa: BLE001 — закрытие не должно скрывать ошибку теста
-                    pass
+                if self._ready.is_set() and self._stop is not None:
+                    loop.call_soon_threadsafe(self._stop.set)          # штатно: выйти из stdio_client
+                    done, _ = concurrent.futures.wait([self._main], timeout=10)
+                else:
+                    done = set()
+                if not done:
+                    self._main.cancel()                                # initialize не завершился: прервать
+                    concurrent.futures.wait([self._main], timeout=10)
+        except Exception:                                              # noqa: BLE001
+            pass
         finally:
-            self._loop.call_soon_threadsafe(self._loop.stop)
-            self._thread.join(5)
-            if not self._loop.is_running():
-                self._loop.close()
-            self._loop = None
+            loop.call_soon_threadsafe(loop.stop)
+            if self._thread is not None:
+                self._thread.join(5)
+            if not loop.is_running():
+                loop.close()
             if self._errlog is not None:
                 self._errlog.close()
                 self._errlog = None
@@ -194,7 +208,7 @@ _STATES_WITH_EXECUTOR = ("accepted", "submitted", "disputed")
 
 def make_task(conn, *, template_ref, state, mandate_id="mnd_demo", executor_id=None, route_to=None, input=None,
               reward=None, ever_submitted=0, redo_count=0, reassign_count=0, excluded=(), result=None,
-              extra=None, **overrides) -> dict:
+              extra=None, cfg=None, **overrides) -> dict:
     """Конструктор предусловий: задача сразу в нужном состоянии. Один `store.tx`.
 
     Настоящее: сделка `haatpay.create_payment` (ключ `pay:<task>`) со списанием с кошелька мандата,
@@ -209,6 +223,8 @@ def make_task(conn, *, template_ref, state, mandate_id="mnd_demo", executor_id=N
       range: default); `excluded` — id исполнителей, которым задача не предлагается; `result` — результат сдачи
       (для submitted/disputed; по умолчанию `None`); `extra` — содержимое `task['extra']` (payout, refund,
       rejection…); `ever_submitted`/`redo_count`/`reassign_count` — как в таблице `task`;
+    - `cfg` — настройки для комиссии в `terms.net_to_executor` (по умолчанию `load_config()`: после
+      `hep_env(monkeypatch, cfg)` это тот же `cfg`; без `hep_env` комиссия возьмётся из окружения/`.env`);
     - `**overrides` — любые другие колонки `task` (`decided_by`, `history`, `agent_id`, `deadline_at`, `complete_by`,
       `review_by`, `accept_by`, `work_by`, `created_at`…): перекрывают то, что вычислил помощник.
     Возвращает словарь задачи (как `_task.load`)."""
@@ -231,7 +247,7 @@ def make_task(conn, *, template_ref, state, mandate_id="mnd_demo", executor_id=N
         task_input = dict(content.get("example_input") or {}) if input is None else input
         model = content["reward"]
         price = reward if reward is not None else (model["amount"] if model["model"] == "fixed" else model["default"])
-        cfg = Config()                                         # fee_pct по умолчанию; HEP_* из окружения не нужны
+        cfg = cfg if cfg is not None else load_config()
         now = clock.now()
         limits = deadlines.initial(now, content["sla"])
         task_id = store.new_id("tsk")
@@ -326,20 +342,28 @@ class BotHarness:
     def __init__(self, cfg: Config, conn=None, adapter=None):
         import hep.bot as bot_pkg
         self._bot_pkg = bot_pkg
+        self._closed = False
         self._saved_registries = {n: getattr(app, n) for n in _REGISTRIES}
         self._saved_modules = {n: sys.modules.get(n) for n in app.HANDLER_MODULES}
         self._saved_attrs = {n.rsplit(".", 1)[1]: getattr(bot_pkg, n.rsplit(".", 1)[1], None)
                              for n in app.HANDLER_MODULES}
-        for name in _REGISTRIES:
-            setattr(app, name, {})
-        for name in app.HANDLER_MODULES:
-            sys.modules.pop(name, None)
-            if hasattr(bot_pkg, name.rsplit(".", 1)[1]):
-                delattr(bot_pkg, name.rsplit(".", 1)[1])
+        self._owns_conn = conn is None            # закрываем только соединение, созданное харнессом
         self.cfg = cfg
         self.adapter = adapter if adapter is not None else FakeAdapter()
-        self.bot = app.Bot(self.adapter, cfg, conn)
-        self.conn = self.bot.conn
+        self.bot = None
+        self.conn = conn
+        try:
+            for name in _REGISTRIES:
+                setattr(app, name, {})
+            for name in app.HANDLER_MODULES:
+                sys.modules.pop(name, None)
+                if hasattr(bot_pkg, name.rsplit(".", 1)[1]):
+                    delattr(bot_pkg, name.rsplit(".", 1)[1])
+            self.bot = app.Bot(self.adapter, cfg, conn)
+            self.conn = self.bot.conn
+        except BaseException:
+            self.close()                          # конструктор не вернулся: __exit__ не будет, восстанавливаем сами
+            raise
 
     def __enter__(self) -> "BotHarness":
         return self
@@ -401,18 +425,54 @@ class BotHarness:
         return self.adapter.buttons(chat)
 
     def close(self) -> None:
-        """Закрыть соединение и вернуть реестры и модули-обработчики в прежнее состояние."""
-        self.conn.close()
-        for name, registry in self._saved_registries.items():
-            setattr(app, name, registry)
-        for name, module in self._saved_modules.items():
-            short = name.rsplit(".", 1)[1]
-            if module is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = module
-            if self._saved_attrs[short] is None:
-                if hasattr(self._bot_pkg, short):
-                    delattr(self._bot_pkg, short)
-            else:
-                setattr(self._bot_pkg, short, self._saved_attrs[short])
+        """Вернуть реестры и модули-обработчики в прежнее состояние; закрыть соединение, если его создал
+        харнесс (переданное снаружи не трогаем). Идемпотентно."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if self._owns_conn and self.conn is not None:
+                self.conn.close()
+        finally:
+            for name, registry in self._saved_registries.items():
+                setattr(app, name, registry)
+            for name, module in self._saved_modules.items():
+                short = name.rsplit(".", 1)[1]
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+                if self._saved_attrs[short] is None:
+                    if hasattr(self._bot_pkg, short):
+                        delattr(self._bot_pkg, short)
+                else:
+                    setattr(self._bot_pkg, short, self._saved_attrs[short])
+
+
+@contextlib.contextmanager
+def bot_harness_ctx(cfg: Config, conn=None, adapter=None):
+    """`with bot_harness_ctx(cfg) as bot: …` — то же, что `with BotHarness(cfg) as bot`; закрытие гарантировано."""
+    harness = BotHarness(cfg, conn, adapter)
+    try:
+        yield harness
+    finally:
+        harness.close()
+
+
+@pytest.fixture
+def bot_harness():
+    """Фикстура-фабрика: `bot = bot_harness(cfg)` (можно несколько). Все созданные харнессы закрываются в обратном
+    порядке при завершении теста, даже если тест упал. Подключение в тестовом модуле:
+    `from tests.helpers import bot_harness  # noqa: F401` (импортированная фикстура видна модулю)."""
+    made: list[BotHarness] = []
+
+    def make(cfg: Config, conn=None, adapter=None) -> BotHarness:
+        harness = BotHarness(cfg, conn, adapter)
+        made.append(harness)
+        return harness
+
+    try:
+        yield make
+    finally:
+        for harness in reversed(made):
+            harness.close()
