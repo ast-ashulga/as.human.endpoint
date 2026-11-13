@@ -4,7 +4,7 @@ title: Слоты — чистые функции проверки, when, под
 wave: 1
 stage: 1
 lane: core
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
