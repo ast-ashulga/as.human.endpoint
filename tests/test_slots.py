@@ -447,3 +447,54 @@ def test_module_does_not_import_forbidden_modules():
             mods.update(f"{node.module}.{a.name}" for a in node.names)
     for bad in ("hep.store", "hep.core", "hep.bot", "hep.clock", "sqlite3", "urllib", "socket"):
         assert not any(m == bad or m.startswith(bad + ".") for m in mods), bad
+
+
+# --- review round 1: валидация near ----------------------------------------
+
+def _near_tpl(**near):
+    return {"brief": "x", "slots": [{"name": "l", "type": "location", "prompt": "abc", "near": near}]}
+
+
+def test_strict_near_without_radius_is_bad_input():
+    with pytest.raises(HepError) as e:
+        slots.render(_near_tpl(**{"from": "place", "strict": True}), {"place": {"lat": 0, "lon": 0}})
+    assert e.value.code == "bad_input" and e.value.details == {"path": "place"}
+    with pytest.raises(HepError) as e:
+        slots.render(_near_tpl(lat=0.0, lon=0.0, strict=True), {})
+    assert e.value.code == "bad_input"
+
+
+def test_strict_near_radius_from_input_ok():
+    out = slots.render(_near_tpl(**{"from": "place", "strict": True}), {"place": {"lat": 0, "lon": 0, "radius_m": 300}})
+    assert out["near"]["l"]["radius_m"] == 300
+
+
+def test_nonstrict_near_without_radius_allowed():
+    tpl = _near_tpl(**{"from": "place"})
+    rendered = slots.render(tpl, {"place": {"lat": 0, "lon": 0}})
+    out = slots.check_value(tpl["slots"][0], {"lat": 1, "lon": 1, "at": "t", "live": False}, rendered=rendered)
+    assert out["distance_m"] > 0
+
+
+@pytest.mark.parametrize("place", [
+    {"lat": "0", "lon": 0, "radius_m": 100},
+    {"lat": 0, "lon": None, "radius_m": 100},
+    {"lat": True, "lon": 0, "radius_m": 100},
+    {"lat": 91, "lon": 0, "radius_m": 100},
+    {"lat": 0, "lon": -181, "radius_m": 100},
+    {"lat": float("nan"), "lon": 0, "radius_m": 100},
+    {"lat": 0, "lon": 0, "radius_m": "500"},
+    {"lat": 0, "lon": 0, "radius_m": True},
+    {"lat": 0, "lon": 0, "radius_m": 0},
+    {"lat": 0, "lon": 0, "radius_m": -5},
+])
+def test_near_input_types_validated(place):
+    with pytest.raises(HepError) as e:
+        slots.render(_near_tpl(**{"from": "place", "strict": True}), {"place": place})
+    assert e.value.code == "bad_input" and e.value.details == {"path": "place"}
+
+
+def test_near_template_radius_validated():
+    with pytest.raises(HepError) as e:
+        slots.render(_near_tpl(**{"from": "place", "radius_m": "5"}), {"place": {"lat": 0, "lon": 0}})
+    assert e.value.code == "bad_input"

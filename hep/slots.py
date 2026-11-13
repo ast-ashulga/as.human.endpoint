@@ -91,8 +91,16 @@ def _render_near(slot: dict, input: dict) -> dict:
         if radius is None:
             radius = obj.get("radius_m")  # радиус слота приоритетнее радиуса из input
     else:
+        path = f"slots/{slot['name']}/near"
         lat, lon = near.get("lat"), near.get("lon")
-    return {"lat": lat, "lon": lon, "radius_m": radius, "strict": near.get("strict", False) is True}
+    if not (_is_num(lat) and _is_num(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+        raise _bad_input(f"«{path}»: lat и lon должны быть числами (lat от -90 до 90, lon от -180 до 180)", path)
+    if radius is not None and not (_is_num(radius) and radius > 0):
+        raise _bad_input(f"«{path}»: radius_m должен быть положительным числом", path)
+    strict = near.get("strict", False) is True
+    if strict and radius is None:
+        raise _bad_input(f"«{path}»: для строгой проверки места нужен radius_m (в шаблоне или в input)", path)
+    return {"lat": lat, "lon": lon, "radius_m": radius, "strict": strict}
 
 
 def render(template_content: dict, input: dict) -> dict:
@@ -100,7 +108,8 @@ def render(template_content: dict, input: dict) -> dict:
     {путь} в brief заменяется clean(str(значение)); отсутствующее необязательное поле → ''.
     Несколько пробелов подряд схлопываются. items берутся из items или get_path(input, items_from).
     near: из near.from (путь к {lat, lon, radius_m?}) или near.lat/lon; radius_m из near или из объекта;
-    strict по умолчанию False. Нет items_from / near.from в input → HepError('bad_input')."""
+    strict по умолчанию False. Нет items_from / near.from в input, нечисловые lat/lon/radius_m или strict без radius_m →
+    HepError('bad_input'). Значения подставляются через str(): True → «True»."""
     items, near = {}, {}
     for slot in template_content.get("slots", []):
         if slot.get("type") == "checklist":
