@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://humanendpoint.ru/schema/hep-template-0.0.json",
+  "title": "HEP 0.0 — шаблон задачи (опубликованный)",
+  "description": "Содержимое шаблона. Статус (draft/verified/deprecated), видимость, владелец, отметка screened и статистика хранятся в базе шаблонов и сюда не входят. Описание шаблона на месте (в human и add_template) проверяется по #/$defs/inline_template.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hep", "id", "version", "title", "description", "brief", "slots", "reward", "sla", "evidence", "safety"],
+  "properties": {
+    "hep": {"const": "0.0"},
+    "id": {"$ref": "#/$defs/template_id"},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "title": {"type": "string", "minLength": 3, "maxLength": 80},
+    "description": {"type": "string", "minLength": 40, "description": "Для агента и каталога: когда использовать и когда нет"},
+    "tags": {"$ref": "#/$defs/tags"},
+    "input_schema": {"$ref": "#/$defs/input_schema"},
+    "example_input": {"type": "object", "description": "Пример input: find_templates отдаёт его агенту как готовый пример вызова"},
+    "brief": {"$ref": "#/$defs/brief"},
+    "slots": {"$ref": "#/$defs/slots"},
+    "reward": {"$ref": "#/$defs/reward"},
+    "sla": {"$ref": "#/$defs/sla"},
+    "requires": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"skills": {"type": "array", "items": {"type": "string"}}}
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "properties": {"level": {"enum": ["L0", "L1", "L2", "L3"]}}
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["risk_class", "executor_may_abort"],
+      "properties": {
+        "risk_class": {"enum": ["R0", "R1", "R2"]},
+        "executor_may_abort": {"const": true},
+        "prohibited": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "redo_limit": {"type": "integer", "minimum": 0, "maximum": 3}
+  },
+  "$defs": {
+    "template_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9.]+/[a-z0-9][a-z0-9_-]*$",
+      "description": "<пространство>/<имя>: hep.demo/walk; p.<принципал>/<имя> — шаблоны принципала"
+    },
+    "template_ref": {
+      "type": "string",
+      "pattern": "^[a-z0-9.]+/[a-z0-9][a-z0-9_-]*(@\\d+\\.\\d+\\.\\d+)?$",
+      "description": "Ссылка на шаблон: id или id@version"
+    },
+    "tags": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 40}},
+    "brief": {"type": "string", "minLength": 10, "maxLength": 2000, "description": "Задание человеку; {путь} подставляется из input"},
+    "input_schema": {
+      "type": "object",
+      "required": ["type", "properties"],
+      "properties": {"type": {"const": "object"}},
+      "description": "JSON Schema 2020-12 для input. Без неё input не принимается, а brief — готовый текст"
+    },
+    "slots": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"$ref": "#/$defs/slot"}},
+    "reward": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["currency", "model"],
+      "properties": {
+        "currency": {"const": "HAT"},
+        "model": {"enum": ["fixed", "range"]},
+        "amount": {"type": "integer", "minimum": 1},
+        "min": {"type": "integer", "minimum": 1},
+        "max": {"type": "integer", "minimum": 1},
+        "default": {"type": "integer", "minimum": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"model": {"const": "fixed"}}}, "then": {"required": ["amount"]}},
+        {"if": {"properties": {"model": {"const": "range"}}}, "then": {"required": ["min", "max", "default"]}}
+      ],
+      "description": "Целые хаатики. fixed — одна цена; range — агент выбирает в коридоре, без выбора берётся default"
+    },
+    "sla": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accept_within", "complete_within", "review_within"],
+      "properties": {
+        "accept_within": {"$ref": "#/$defs/duration"},
+        "complete_within": {"$ref": "#/$defs/duration"},
+        "review_within": {"$ref": "#/$defs/duration"}
+      }
+    },
+    "duration": {"type": "string", "pattern": "^P(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+S)?)?$"},
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "prompt"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]*$"},
+        "type": {"enum": ["text", "photo", "location", "choice", "checklist", "url"]},
+        "prompt": {"type": "string", "minLength": 3},
+        "optional": {"type": "boolean"},
+        "when": {
+          "type": "object", "minProperties": 1, "maxProperties": 1,
+          "additionalProperties": {"type": "string"},
+          "description": "Слот нужен, только если ранее заполненный слот choice равен значению: {verdict: fail}"
+        },
+        "min_len": {"type": "integer", "minimum": 0},
+        "min": {"type": "integer", "minimum": 0},
+        "max": {"type": "integer", "minimum": 1},
+        "options": {
+          "type": "array", "minItems": 2,
+          "items": {
+            "type": "object", "required": ["value", "label"], "additionalProperties": false,
+            "properties": {"value": {"type": "string"}, "label": {"type": "string"}}
+          }
+        },
+        "items": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "items_from": {"type": "string", "description": "Путь в input к списку пунктов чек-листа"},
+        "near": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "from": {"type": "string", "description": "Путь в input к {lat, lon, radius_m?}"},
+            "lat": {"type": "number"}, "lon": {"type": "number"},
+            "radius_m": {"type": "number", "exclusiveMinimum": 0},
+            "strict": {"type": "boolean", "description": "true — дальше радиуса не принимается; false — принимается с пометкой"}
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "choice"}}}, "then": {"required": ["options"]}},
+        {"if": {"properties": {"type": {"const": "checklist"}}},
+         "then": {"anyOf": [{"required": ["items"]}, {"required": ["items_from"]}]}}
+      ]
+    },
+    "inline_template": {
+      "title": "Описание шаблона на месте (human, add_template)",
+      "description": "Риск, доказательность, навыки и статус назначает платформа: агент их не задаёт",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "brief", "slots"],
+      "properties": {
+        "title": {"type": "string", "minLength": 3, "maxLength": 80},
+        "brief": {"$ref": "#/$defs/brief"},
+        "slots": {"$ref": "#/$defs/slots"},
+        "input_schema": {"$ref": "#/$defs/input_schema"},
+        "example_input": {"type": "object"},
+        "description": {"type": "string", "maxLength": 1000},
+        "tags": {"$ref": "#/$defs/tags"},
+        "sla": {"$ref": "#/$defs/sla"}
+      }
+    }
+  }
+}

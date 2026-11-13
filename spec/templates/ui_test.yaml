@@ -1,7 +1,7 @@
 # Пример #0.1a: человек проверяет в браузере фичу, которую написал ИИ-агент.
+# Стартовый шаблон: загружается в базу шаблонов со статусом verified и видимостью public.
 hep: "0.0"
 id: hep.dev/ui_test
-name: ui_test
 version: 0.0.1
 title: Ручная проверка UI в браузере
 description: >-
@@ -10,7 +10,9 @@ description: >-
   скриншоты. Вызывайте после того, как написали фичу и автотесты прошли, а
   нужна проверка глазами: вёрстка, удобство, сценарий целиком.
 
-input:
+tags: [разработка, qa, ui, браузер, проверка]
+
+input_schema:
   type: object
   additionalProperties: false
   required: [url, feature, steps]
@@ -26,10 +28,20 @@ input:
     mr_url: {type: string, pattern: "^https?://", description: Ссылка на MR/PR (необязательно)}
     notes: {type: string, maxLength: 1000, description: Логины, тестовые данные, что важно (необязательно)}
 
+example_input:
+  url: http://localhost:3000/orders
+  feature: Кнопка «Повторить заказ» в истории заказов
+  steps:
+    - Открыть /orders
+    - Нажать «Повторить» у первого заказа
+    - В корзине появились те же позиции
+  mr_url: https://github.com/example/shop/pull/42
+  notes: "Тестовый вход: demo / demo"
+
 brief: >-
   Проверьте фичу «{feature}». Откройте {url} и пройдите шаги по списку. {notes}
 
-result:
+slots:
   - name: steps
     type: checklist
     prompt: Пройдите шаги и отметьте каждый.

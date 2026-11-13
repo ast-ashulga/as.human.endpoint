@@ -1,0 +1,43 @@
+# Пример аргументов human с описанием шаблона на месте.
+# Поле template проверяется по template.schema.json#/$defs/inline_template.
+# Платформа создаст приватный черновик p.<принципал>/ocenka-kapuchino@0.0.1
+# (или переиспользует уже существующий с тем же содержимым) и сама назначит
+# риск, доказательность и правила песочницы.
+
+template:
+  title: Оценка капучино
+  description: Попробовать капучино в указанной кофейне и коротко оценить вкус.
+  tags: [кофе, вкус, оценка, место]
+  brief: >-
+    Зайдите в {cafe} и попробуйте капучино. Оцените вкус, а если не понравилось —
+    напишите, что именно не так. Сфотографируйте чашку.
+  input_schema:
+    type: object
+    additionalProperties: false
+    required: [cafe]
+    properties:
+      cafe: {type: string, minLength: 3, maxLength: 200}
+  slots:
+    - name: rating
+      type: choice
+      prompt: Как вам капучино?
+      options:
+        - {value: good, label: "😋 Вкусно"}
+        - {value: bad, label: "😐 Так себе"}
+    - name: why
+      type: text
+      prompt: Что не так? (от 10 символов)
+      min_len: 10
+      when: {rating: bad}
+    - name: photo
+      type: photo
+      prompt: Сфотографируйте чашку.
+      min: 1
+      max: 1
+
+input:
+  cafe: кофейня у метро «Измайловская»
+
+reward: 15
+route_to: "@andrey"
+idempotency_key: coffee-izmailovskaya-2026-11-13
