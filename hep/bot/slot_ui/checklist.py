@@ -13,10 +13,12 @@ def _items(task: dict, slot: dict) -> list[str]:
     return task["rendered"]["items"][slot["name"]]
 
 
-def _question(task: dict, slot: dict, idx: int, state: dict) -> tuple[str, list[list[tuple[str, str]]]]:
-    """Текст и кнопки текущего (первого неотвеченного) пункта."""
+def _question(task: dict, slot: dict, idx: int, state: dict) -> tuple[str, list[list[tuple[str, str]]] | None]:
+    """Текст и кнопки текущего (первого неотвеченного) пункта. Пунктов нет — текст без кнопок (см. handle)."""
     items = _items(task, slot)
     n = len(state.get("answers", []))
+    if not items:
+        return f"{slot['prompt']}\nПунктов нет: ответьте любым сообщением.", None
     labels = {**DEFAULT_LABELS, **(slot.get("labels") or {})}
     text = f"{slot['prompt']}\nПункт {n + 1}/{len(items)}: {items[n]}"
     buttons = [[(labels["yes"], f"ck:{task['task_id']}:{idx}:{n}:y"),
@@ -30,12 +32,18 @@ def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
 
 
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]:
+    items = _items(task, slot)
+    if not items:
+        # пустой список пунктов: слот закрывается ответом текстом с пустым списком (значение [] проходит check_value)
+        if isinstance(ev, InButton):
+            ctx.reply(STALE)
+            return "stay", None
+        return "done", []
     if not isinstance(ev, InButton):
         _, buttons = _question(task, slot, idx, state)
         ctx.reply(HINT, buttons)
         return "stay", None
     parts = ev.data.split(":")
-    items = _items(task, slot)
     n = len(state.get("answers", []))
     if (len(parts) != 5 or not parts[3].isdigit() or int(parts[3]) != n
             or parts[4] not in ("y", "n")):

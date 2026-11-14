@@ -1,16 +1,18 @@
 """T42: слот checklist — пункты по одному, свои подписи кнопок (FakeAdapter, модуль напрямую).
 
-Шаблон hep.dev/ui_test, слот `steps` (items_from: steps), три шага из example_input. Движок диалога здесь не
-участвует: кнопки `ck:` он пока отсекает (см. журнал T42, dialog._parts), поэтому проверяем сам модуль.
+Шаблон hep.dev/ui_test, слот `steps` (items_from: steps), три шага из example_input. Модульные тесты — напрямую
+(ask/handle); сквозной тест (test_e2e_*) проходит настоящий движок диалога через Bot.step (кнопки `ck:` — 5 частей).
 """
 from pathlib import Path
 
 import pytest
 import yaml
 
-from hep import slots
+from hep import haatpay, slots, store, templates
+from hep.bot import app
 from hep.bot.adapter import FakeAdapter, InButton, InText
 from hep.bot.slot_ui import checklist as ck
+from hep.core import executors, human, take
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "spec" / "templates"
 CHAT = 1
@@ -147,3 +149,94 @@ def test_text_instead_of_button_hint(adapter, task, slot, steps):
 def test_summary_icons(slot):
     value = [{"item": "a", "ok": True}, {"item": "b", "ok": False}, {"item": "c", "ok": True}]
     assert ck.summary(slot, value) == "✅ ❌ ✅"
+
+
+def test_empty_items_complete_with_text(adapter, content, slot):
+    task = {"task_id": TID, "rendered": {"items": {"steps": []}}, "progress": {"k": 1, "n": 1}}
+    ck.ask(Ctx(adapter), task, slot, 0, {})
+    assert "Пунктов нет" in adapter.last(CHAT)["text"]
+    assert adapter.last(CHAT)["buttons"] is None
+    ev = InText(CHAT, text="готово")
+    assert ck.handle(Ctx(adapter, ev), task, slot, 0, {}, ev) == ("done", [])
+    assert slots.check_value(slot, [], rendered=task["rendered"]) == []
+
+
+# --- сквозной тест: настоящий движок диалога (Bot.step) ----------------------------------------------------------
+
+CHAT_E2E = 1
+EX = "tg1"
+MND = "mnd_demo"
+REF = "hep.dev/ui_test@0.0.1"
+MODULES = ("hep.bot.dialog", "hep.bot.executor", "hep.bot.notify")
+
+
+@pytest.fixture
+def handlers(monkeypatch):
+    """Как в tests/test_dialog.py: чистые реестры и свежий импорт модулей-обработчиков."""
+    import sys
+
+    import hep.bot
+    for name in ("COMMANDS", "CALLBACKS", "AWAITING", "RENDERERS"):
+        monkeypatch.setattr(app, name, {})
+    monkeypatch.setattr(app, "HANDLER_MODULES", [])
+    for name in MODULES:
+        short = name.rsplit(".", 1)[1]
+        monkeypatch.setitem(sys.modules, name, None)
+        del sys.modules[name]
+        monkeypatch.setattr(hep.bot, short, None, raising=False)
+        delattr(hep.bot, short)
+    import hep.bot.notify as notify
+    monkeypatch.setattr(notify, "deliver_pending", lambda bot: 0)
+    import hep.bot.dialog as dialog
+    return dialog
+
+
+@pytest.fixture
+def env(conn, cfg, frozen_clock, monkeypatch):
+    monkeypatch.setenv("HEP_DISPATCHERS", "disp")
+    monkeypatch.setenv("HEP_MANDATE", MND)
+    templates.load_starters(conn)
+    store.doc_put(conn, "mandate", MND, {
+        "id": MND, "principal": {"id": "demo", "name": "Демо-принципал HaaT", "kind": "individual", "telegram": None},
+        "account": "principal:demo", "agent": "*", "templates": ["*"], "allow_drafts": True,
+        "limits": {"per_task": 500, "total": 5000}, "valid_until": "2027-12-31T23:59:59+00:00",
+        "status": "active", "ledger": {"reserved": 0, "spent": 0}})
+    with store.tx(conn):
+        haatpay.mint(conn, "principal:demo", 10000, "старт")
+    executors.register_executor(conn, chat_id=CHAT_E2E, username="disp", name="Диспетчер")
+    return conn
+
+
+@pytest.fixture
+def bot(handlers, env, cfg, adapter):
+    return app.Bot(adapter, cfg, env)
+
+
+def _tap(bot, adapter, data):
+    adapter.push_button(CHAT_E2E, data, username="disp")
+    bot.step(0)
+
+
+def test_e2e_checklist_items_by_buttons(handlers, bot, adapter, env, cfg):
+    created = human(env, agent_id="agent-1", template=REF, input=_load("ui_test")["example_input"],
+                    route_to="@disp", idempotency_key="e2e-ck", cfg=cfg)
+    tid = created["task_id"]
+    take(env, executor_id=EX, task_id=tid, cfg=cfg)
+    ctx = app.Ctx(env, adapter, cfg, executors.get_executor(env, EX), True, InText(CHAT_E2E, text=""))
+    handlers.start(ctx, tid)
+
+    steps = list(_load("ui_test")["example_input"]["steps"])
+    assert f"Пункт 1/3: {steps[0]}" in adapter.last(CHAT_E2E)["text"]
+    assert ("✅ Работает", f"ck:{tid}:0:0:y") in adapter.buttons(CHAT_E2E)
+
+    for n, ok in enumerate(("y", "n", "y")):
+        _tap(bot, adapter, f"ck:{tid}:0:{n}:{ok}")
+    assert not any(STALE in t for t in adapter.texts(CHAT_E2E))
+
+    dlg = store.doc_get(env, "dialog", EX)
+    assert dlg["answers"]["steps"] == [
+        {"item": steps[0], "ok": True},
+        {"item": steps[1], "ok": False},
+        {"item": steps[2], "ok": True},
+    ]
+    assert "Общий вердикт по фиче?" in adapter.last(CHAT_E2E)["text"]
