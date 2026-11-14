@@ -576,17 +576,20 @@ def sweep(conn, cfg=None) -> int                                           # tim
 `hep/core/dispatch.py` (**не** реэкспортируется фасадом):
 
 ```python
-def list_pending(conn) -> list[dict]
-def approve_pending(conn, *, task_id, dispatcher_id) -> dict      # pending → offered; черновик screened; task.offered
-def reject_pending(conn, *, task_id, dispatcher_id, reason) -> dict   # → rejected, возврат, черновик blocked
-def verify_template(conn, *, ref, visibility=None) -> dict        # draft → verified; description ≥ 40
-def deprecate_template(conn, *, ref, successor=None) -> dict
-def block_template(conn, *, ref, reason) -> dict
-def grant_skills(conn, *, who, skills) -> dict                    # who: '@user' или 'tg123'
-def list_drafts(conn) -> list[dict]
-def list_executors(conn) -> list[dict]
-def list_open_tasks(conn) -> list[dict]
-def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id) -> dict   # winner: 'executor' | 'caller'
+# R50: каждая функция требует ключевой dispatcher_id (и принимает cfg=None) и первой проверяет,
+# что это диспетчер (executors.is_dispatcher) → иначе forbidden. Ни одна не доступна из CLI/MCP.
+def list_pending(conn, *, dispatcher_id, cfg=None) -> list[dict]
+def approve_pending(conn, *, task_id, dispatcher_id, cfg=None) -> dict      # pending → offered; черновик screened; task.offered
+def reject_pending(conn, *, task_id, dispatcher_id, reason, cfg=None) -> dict   # → rejected, возврат, черновик blocked
+def verify_template(conn, *, ref, dispatcher_id, visibility=None, cfg=None) -> dict   # draft → verified; description ≥ 40
+def deprecate_template(conn, *, ref, dispatcher_id, successor=None, cfg=None) -> dict
+def block_template(conn, *, ref, reason, dispatcher_id, cfg=None) -> dict
+def grant_skills(conn, *, who, skills, dispatcher_id, cfg=None) -> dict     # who: '@user' или 'tg123'
+def list_drafts(conn, *, dispatcher_id, cfg=None) -> list[dict]
+def list_executors(conn, *, dispatcher_id, cfg=None) -> list[dict]
+def list_open_tasks(conn, *, dispatcher_id, cfg=None) -> list[dict]
+def describe_template(conn, ref, *, dispatcher_id, cfg=None) -> dict       # R31: любой черновик любого принципала
+def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None) -> dict   # winner: 'executor' | 'caller'
 ```
 
 ### События — `core/events.py`
