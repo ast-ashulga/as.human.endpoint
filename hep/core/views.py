@@ -22,7 +22,9 @@ _EXECUTOR_ID = re.compile(r"tg[0-9]+")
 _WAIT = "ждите через get_task (wait_seconds до 55)"
 _REVIEW = "проверьте result (фото — get_task с include_photos: true) и вызовите review_task: "
 _DONE = "задача завершена"
-_AFTER_ABORT = "исполнитель отказался (причина в aborts): ждите другого исполнителя или отмените cancel_task"
+# R73/R75a: в `aborts` пишут и отказ исполнителя, и таймаут (`lifecycle.timeout`, «срок вышел»); признака вида записи
+# нет, а причина отказа — свободный текст, поэтому формулировка нейтральная
+_AFTER_ABORT = "исполнитель не завершил задачу (причина в aborts): ждите другого исполнителя или отмените cancel_task"
 _NEXT = {
     "pending": "ждите одобрения диспетчером через get_task (wait_seconds до 55)",
     "offered": _WAIT,
@@ -102,8 +104,8 @@ def next_hint(task: dict, redo_limit: int) -> str:
     if state == "disputed":
         return f"спор решает диспетчер до {task.get('deadline_at')}"
     if state == "offered" and task.get("aborts"):
-        # R73: в offered с записью в aborts задача попадает только через requeue после отказа (abort/timeout)
-        # взявшего — отказ случился после последнего предложения (pending → offered — до любого взятия)
+        # R73: в offered с записью в aborts задача попадает только через requeue после отказа или таймаута
+        # взявшего — это случилось после последнего предложения (pending → offered — до любого взятия)
         return _AFTER_ABORT
     return _NEXT.get(state, "")
 
@@ -119,7 +121,10 @@ def terms_view(task: dict) -> dict:
     }
     near = (task.get("rendered") or {}).get("near") or {}
     if near:
-        out["near"] = {slot: (spec or {}).get("radius_m") for slot, spec in near.items()}
+        radii = {slot: (spec or {}).get("radius_m") for slot, spec in near.items()}
+        radii = {slot: r for slot, r in radii.items() if r is not None}       # слоты без радиуса — не показываем (R69a)
+        if radii:
+            out["near"] = radii
     return out
 
 
@@ -242,8 +247,8 @@ def _draft_to_dispatcher(conn, task: dict, is_draft: bool) -> bool:
 def view_for_executor(conn, task: dict) -> dict:
     """executor_view по уже загруженной (в этой же транзакции) задаче. Только добавляет поля к виду
     этапа 1 (R29): `is_draft`, `draft_to_dispatcher`, `redo_comment`, `executor_alias`; `is_routed` (R78);
-    `previous_result` — прежний результат, пока задача `accepted` после `redo` (R75; иначе ключа нет).
-    `title` — название задачи (R69)."""
+    `previous_result` — прежний результат, пока задача `accepted` после `redo` и последнюю сдачу сделал текущий
+    исполнитель (R75, R75a; иначе ключа нет). `title` — название задачи (R69)."""
     record = template_of(conn, task)
     content = record["content"]
     terms = task.get("terms") or {}
@@ -266,9 +271,15 @@ def view_for_executor(conn, task: dict) -> dict:
         "executor_alias": _alias(conn, task.get("executor_id")),
         "is_routed": bool(task.get("route_to")),
     }
-    if task["state"] == "accepted" and task.get("redo_count"):
+    if task["state"] == "accepted" and task.get("redo_count") and _submitted_by_current(task, view["executor_alias"]):
         view["previous_result"] = task.get("result")
     return view
+
+
+def _submitted_by_current(task: dict, alias) -> bool:
+    """R75a: последняя запись `submitted` в истории сделана текущим исполнителем (`actor` — его псевдоним)."""
+    last = next((h for h in reversed(task.get("history") or []) if h.get("state") == "submitted"), None)
+    return bool(alias) and last is not None and last.get("actor") == alias
 
 
 def executor_view(conn, task_id) -> dict:

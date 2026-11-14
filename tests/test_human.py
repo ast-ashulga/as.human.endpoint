@@ -657,7 +657,6 @@ def test_inline_without_task_title_uses_title_r69(env):
     assert r["title"] == INLINE["title"]
 
 
-@pytest.mark.xfail(strict=True, reason="drafts.expand (не файл T36) не переносит task_title из описания на месте")
 def test_inline_task_title_r69(env):
     r = call(env, template={**copy.deepcopy(INLINE), "task_title": "Капучино на пробу"}, idempotency_key="k1")
     assert r["title"] == "Капучино на пробу"
@@ -729,3 +728,18 @@ def test_defaults_fill_nested_before_validation_r71():
 def test_terms_near_absent_without_near_slots_r71(env):
     r = call(env, template=UI_TEST, input=ui_input(), idempotency_key="k1")
     assert "near" not in r["terms"]
+
+
+def test_inline_task_title_stoplist_rejected_r69a(env):
+    cfg, conn = env
+    before = snapshot(conn)
+    with pytest.raises(HepError) as e:
+        call(env, template={**copy.deepcopy(INLINE), "task_title": "Найти закладки"}, idempotency_key="k1")
+    assert err(e) == "template_rejected"
+    assert snapshot(conn) == before
+
+
+def test_title_newline_from_input_collapsed_r69a(env):
+    r = call(env, template=WALK, input=walk_input(place={"name": "Порт\nБатуми", "lat": 41.65, "lon": 41.645}),
+             idempotency_key="k1")
+    assert r["title"] == "Прогулка: Порт Батуми"

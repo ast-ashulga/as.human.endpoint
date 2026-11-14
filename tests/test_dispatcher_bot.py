@@ -486,7 +486,7 @@ def test_grant_then_offer_arrives(w):
     assert w.skills(QA) == ["dev.qa"]
     # теперь ui_test предлагается этому человеку: и в /start, и в новой рассылке
     w.h.send_text(QA, "/start")
-    assert any("UI" in t or "ui" in t.lower() for t in w.h.texts(QA)[1:])
+    assert any("Проверка: " in t for t in w.h.texts(QA)[1:])     # название задачи ui_test (R69)
     assert w.h.buttons(QA)[0][1] == f"take:{task['id']}"
     w.emit("task.offered", task)
     assert w.h.buttons(QA)[0][1] == f"take:{task['id']}"

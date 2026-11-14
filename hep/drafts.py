@@ -31,14 +31,15 @@ def _reward(cfg: Config) -> dict:
 
 
 def expand(inline: dict, principal_id: str, id: str, cfg: Config) -> dict:
-    """{hep:'0.0', id, version:'0.0.1', title, brief, slots, input_schema?, example_input?, description?, tags?,
+    """{hep:'0.0', id, version:'0.0.1', title, task_title?, brief, slots, input_schema?, example_input?, description?, tags?,
     reward:{currency:'HAT', model:'range', min, max, default из cfg}, sla: inline.sla или {PT12H, PT24H, PT12H},
     evidence:{level}, safety:{risk_class:'R1', executor_may_abort:true, prohibited:[]}, redo_limit: 1}.
     `inline` не изменяется (хэш считается от него)."""
     content = {
         "hep": "0.0", "id": id, "version": "0.0.1", "title": inline["title"], "brief": inline["brief"],
         "slots": inline["slots"],
-        **{k: inline[k] for k in ("input_schema", "example_input", "description", "tags") if k in inline},
+        **{k: inline[k] for k in ("task_title", "input_schema", "example_input", "description", "tags")
+           if k in inline},
         "reward": _reward(cfg),
         "sla": inline.get("sla") or dict(DEFAULT_SLA),
         "evidence": {"level": slots_mod.derive_evidence(inline["slots"])},
@@ -49,7 +50,7 @@ def expand(inline: dict, principal_id: str, id: str, cfg: Config) -> dict:
 
 
 def _r2_texts(inline: dict) -> list[str]:
-    texts = [str(inline.get("title") or ""), str(inline.get("brief") or "")]
+    texts = [str(inline.get(k) or "") for k in ("title", "task_title", "brief")]
     texts.extend(str(s.get("prompt") or "") for s in inline.get("slots") or [] if isinstance(s, dict))
     return texts
 

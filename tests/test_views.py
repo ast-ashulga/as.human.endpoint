@@ -353,19 +353,32 @@ def test_title_in_agent_and_executor_view_r69(db):
     assert views.executor_view(conn, old["id"])["title"] == "Прогулка с фото и впечатлениями"
 
 
+def test_terms_near_skips_slots_without_radius_r69a():
+    task = {"reward": 1, "rendered": {"near": {
+        "a": {"lat": 1, "lon": 2, "radius_m": 300, "strict": True},
+        "b": {"lat": 1, "lon": 2, "radius_m": None, "strict": False}}}}
+    assert views.terms_view(task)["near"] == {"a": 300}
+    only_none = {"reward": 1, "rendered": {"near": {"b": {"lat": 1, "lon": 2, "radius_m": None, "strict": False}}}}
+    assert "near" not in views.terms_view(only_none)
+
+
 def test_terms_near_from_rendered_r71(db):
     cfg, conn = db
     assert views.terms_view(mk(conn, cfg))["near"] == {"checkin": 1500}      # example_input: radius_m 1500
     assert "near" not in views.terms_view(mk(conn, cfg, ref=REVIEW))
 
 
+NEUTRAL = "исполнитель не завершил задачу (причина в aborts): ждите другого исполнителя или отмените cancel_task"
+
+
 def test_next_after_abort_offered_r73(db):
+    """R73/R75a: таймауты тоже пишут в aborts (`lifecycle.timeout` → «срок вышел»), а причина отказа — свободный
+    текст, поэтому подсказка нейтральная для любой последней записи aborts."""
     cfg, conn = db
     ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
     aborts = [{"executor_id": "tg2", "alias": ex["alias"], "reason": "не успеваю", "at": "2026-11-13T10:00:00+00:00"}]
     after = mk(conn, cfg, state="offered", aborts=aborts, excluded=["tg2"])
-    assert view(conn, after["id"])["next"] == ("исполнитель отказался (причина в aborts): ждите другого исполнителя "
-                                               "или отмените cancel_task")
+    assert view(conn, after["id"])["next"] == NEUTRAL
     assert view(conn, mk(conn, cfg, state="offered")["id"])["next"] == "ждите через get_task (wait_seconds до 55)"
     taken_again = mk(conn, cfg, state="accepted", executor_id="tg2", aborts=aborts)
     assert view(conn, taken_again["id"])["next"] == "ждите через get_task (wait_seconds до 55)"
@@ -380,21 +393,78 @@ def test_next_after_real_abort_r73(db):
     lifecycle.take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)
     assert lifecycle.abort(conn, executor_id="tg2", task_id=t["id"], reason="заболел", cfg=cfg) == "requeued"
     v = view(conn, t["id"])
-    assert v["state"] == "offered" and v["next"].startswith("исполнитель отказался (причина в aborts)")
+    assert v["state"] == "offered" and v["next"] == NEUTRAL
+
+
+def test_next_after_real_timeout_r75a(db):
+    """Таймаут по complete_by пишет в aborts «срок вышел» и возвращает задачу в offered — подсказка нейтральная."""
+    from hep.core import lifecycle
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    t = mk(conn, cfg)
+    lifecycle.take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)
+    with store.tx(conn):
+        task = _task.load(conn, t["id"])
+        assert lifecycle.timeout(conn, task) == "requeued"
+    v = view(conn, t["id"])
+    assert v["state"] == "offered" and v["aborts"][-1]["reason"] == "срок вышел" and v["next"] == NEUTRAL
 
 
 def test_executor_view_previous_result_r75(db):
     cfg, conn = db
-    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
     result = {"impressions": "было тихо", "photos": [{"sha256": "ab", "path": "/m/a.jpg"}]}
-    redo = mk(conn, cfg, state="accepted", executor_id="tg2", redo_count=1, ever_submitted=1, result=result)
+    at = "2026-11-13T09:00:00+00:00"
+    own = [{"state": "offered", "at": at, "actor": AGENT, "note": ""},
+           {"state": "accepted", "at": at, "actor": ex["alias"], "note": ""},
+           {"state": "submitted", "at": at, "actor": ex["alias"], "note": ""},
+           {"state": "accepted", "at": at, "actor": AGENT, "note": "доработка"}]
+    redo = mk(conn, cfg, state="accepted", executor_id="tg2", redo_count=1, ever_submitted=1, result=result,
+              history=own)
     assert views.executor_view(conn, redo["id"])["previous_result"] == result
     first = mk(conn, cfg, state="accepted", executor_id="tg2")
     assert "previous_result" not in views.executor_view(conn, first["id"])
-    sub = mk(conn, cfg, state="submitted", executor_id="tg2", redo_count=1, result=result)
+    sub = mk(conn, cfg, state="submitted", executor_id="tg2", redo_count=1, result=result, history=own[:3])
     assert "previous_result" not in views.executor_view(conn, sub["id"])
+    # R75a: сдавал другой — поля нет
+    other = [{**h, "actor": "Другой"} if h["state"] == "submitted" else h for h in own]
+    foreign = mk(conn, cfg, state="accepted", executor_id="tg2", redo_count=1, ever_submitted=1, result=result,
+                 history=other)
+    assert "previous_result" not in views.executor_view(conn, foreign["id"])
 
 
+def test_previous_result_not_leaked_to_next_executor_r75a(db):
+    """take → submit → redo → abort → take другим: прежний результат первого второму не показывается."""
+    from hep.core import lifecycle, review
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    executors.register_executor(conn, chat_id=3, username="bob", name="Боб")
+    t = mk(conn, cfg, ref=WALK)
+    content = views.template_of(conn, t)["content"]
+    lifecycle.take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)
+    place = t["input"]["place"]
+    result = {"checkin": {"lat": place["lat"], "lon": place["lon"], "at": "2026-11-13T09:00:00+00:00", "live": False},
+              "photos": [{"sha256": f"{i:064x}", "bytes": 10} for i in range(3)],
+              "impressions": "я" * 120}
+    lifecycle.submit(conn, executor_id="tg2", task_id=t["id"], result=result, cfg=cfg)
+    review.review_task(conn, task_id=t["id"], decision="redo", comment="ещё фото", actor="agent", actor_id=AGENT,
+                       mandate_id=MND, cfg=cfg)
+    mine = views.executor_view(conn, t["id"])
+    assert mine["state"] == "accepted" and mine["previous_result"]["impressions"] == "я" * 120
+    # отказ во время доработки возвращает прежний результат заказчику (protocol: правило 1) — задача не уходит
+    # в очередь, взять её другому нельзя
+    assert lifecycle.abort(conn, executor_id="tg2", task_id=t["id"], reason="не успеваю", cfg=cfg) == "returned"
+    assert content["redo_limit"] == 1
+    with pytest.raises(HepError) as e:
+        lifecycle.take(conn, executor_id="tg3", task_id=t["id"], cfg=cfg)
+    assert code(e) == "task_unavailable"
+    assert "previous_result" not in views.executor_view(conn, t["id"])
+    # если задача с чужим результатом всё же окажется у другого (accepted, redo_count > 0) — поля нет
+    with store.tx(conn):
+        task = _task.load(conn, t["id"])
+        conn.execute("UPDATE task SET state = 'accepted', executor_id = 'tg3' WHERE id = ?", (t["id"],))
+    v = views.executor_view(conn, t["id"])
+    assert v["state"] == "accepted" and task["redo_count"] >= 1 and "previous_result" not in v
 def test_executor_view_is_routed_r78(db):
     cfg, conn = db
     executors.register_executor(conn, chat_id=2, username="eve", name="Ева")

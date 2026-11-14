@@ -147,15 +147,31 @@ def test_render_task_title_from_template_r69(walk, ui_test, review_merge):
 def test_render_task_title_cleans_substitutions_r69():
     tpl = {"title": "Шаблон", "task_title": "Место:  {place.name}  {missing}", "brief": "x", "slots": []}
     out = slots.render(tpl, {"place": {"name": "Порт\u200b\x07 Батуми\nцентр"}})
-    assert out["title"] == "Место: Порт Батуми\nцентр"
-    long = slots.render({**tpl, "task_title": "{v}"}, {"v": "я" * 5000})["title"]
-    assert len(long) == slots.CLEAN_MAX_LEN
+    assert out["title"] == "Место: Порт Батуми центр"           # R69a: \n и прочие пробелы — один пробел
+
+
+def test_render_task_title_newline_collapsed_r69a():
+    tpl = {"title": "Шаблон", "task_title": "Прогулка: {place.name}", "brief": "x", "slots": []}
+    out = slots.render(tpl, {"place": {"name": "Порт\n\n  Батуми\t\r\nГрузия"}})
+    assert out["title"] == "Прогулка: Порт Батуми Грузия"
+
+
+def test_render_task_title_capped_120_r69a():
+    tpl = {"title": "Шаблон", "task_title": "Задача: {v}", "brief": "x", "slots": []}
+    long = slots.render(tpl, {"v": "я" * 5000})["title"]
+    assert len(long) == slots.TITLE_MAX_LEN == 120
+    assert long.endswith("…") and long.startswith("Задача: яяя")
+    exact = "Задача: " + "я" * (120 - len("Задача: "))
+    assert slots.render(tpl, {"v": "я" * (120 - len("Задача: "))})["title"] == exact     # ровно 120 — без обрезки
 
 
 def test_render_title_falls_back_to_template_title_r69(review_merge):
     tpl = {k: v for k, v in review_merge.items() if k != "task_title"}
     assert slots.render(tpl, tpl["example_input"])["title"] == review_merge["title"]
     assert slots.render({"brief": "x", "slots": []}, {})["title"] == ""
+    # R69a: запасной title шаблона берётся как есть, без подстановки
+    raw = {"title": "Про {place.name}", "brief": "x", "slots": []}
+    assert slots.render(raw, {"place": {"name": "порт"}})["title"] == "Про {place.name}"
 
 
 def test_render_without_near_or_items_gives_empty_maps(review_merge):
