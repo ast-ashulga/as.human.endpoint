@@ -382,7 +382,7 @@ def _parts(ctx, n_min: int, n_max: int | None = None) -> list[str]:
 
 def _slot_button(ctx) -> tuple[dict, dict, dict]:
     """Кнопка слота `<prefix>:<task_id>:<idx>[:…]`: диалог тот же, фаза slots, индекс — текущий."""
-    parts = _parts(ctx, 3, 4)
+    parts = _parts(ctx, 3, 5)
     if not parts[2].isdigit():
         raise _Stop(TEXT_STALE)
     dlg, view = _resolve(ctx, parts[1])
