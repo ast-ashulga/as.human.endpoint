@@ -49,3 +49,4 @@
 - 2026-11-14  T33 impl done a190991 (793 passed); вопрос о проверке диспетчера → R50 (dispatcher_id обязателен везде), fix round 1.
 - 2026-11-14  T51 impl done 3237c49 (786 passed) → R51 (agent_id 'console'), fix round 1.
 - 2026-11-14  T33 fix 1 6c49b1e (794 passed; R50) → ревью. Выдана T21 opus-impl.
+- 2026-11-14  T50 impl done 4bf2696 (804/1 failed: test_mcp_skeleton::test_no_dispatcher_tools, пропущен в R22) → R52, fix round 1.
