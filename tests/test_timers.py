@@ -364,3 +364,32 @@ def test_revoked_mandate_does_not_block_timers(env, closed):
     m = store.doc_get(conn, "mandate", MND)
     assert all(m[k] == v for k, v in closed.items())
 
+
+
+def test_sweep_logs_and_skips_failing_task(env, monkeypatch, caplog):
+    """R55: ошибка таймера одной задачи откатывает только её транзакцию и пишется в лог; sweep идёт дальше."""
+    from hep.core import lifecycle
+
+    cfg, conn = env
+    first = mk(conn, cfg)
+    second = mk(conn, cfg)
+    bad, good = sorted([first["id"], second["id"]])                     # sweep идёт по id: падает первая
+    real_expire = lifecycle.expire
+
+    def expire(conn_, task, note, **kw):
+        if task["id"] == bad:
+            real_expire(conn_, task, note, **kw)                        # переход и возврат успели записаться…
+            raise RuntimeError("boom")                                  # …и откатываются вместе с транзакцией
+        return real_expire(conn_, task, note, **kw)
+
+    monkeypatch.setattr(lifecycle, "expire", expire)
+    clock.advance(timedelta(hours=24))
+    with caplog.at_level("ERROR", logger="hep.timers"):
+        assert timers.sweep(conn) == 1
+    assert not conn.in_transaction
+    assert load(conn, good)["state"] == "expired"
+    task = load(conn, bad)
+    assert task["state"] == "offered" and "refund" not in task["extra"]
+    assert kinds(conn, bad) == []
+    assert ledger(conn)["reserved"] == 100                              # вернулись деньги только второй
+    assert any(bad in r.getMessage() and r.exc_info for r in caplog.records)

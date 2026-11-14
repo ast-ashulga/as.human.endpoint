@@ -14,8 +14,12 @@
 Срок `NULL` — не срок (у `pending` нет `accept_by`). Статус мандата таймеры не проверяют (T20, R23).
 `apply_due` зовут только после проверки, что задача принадлежит вызывающему (R45); `sweep` — вход цикла бота.
 """
+import logging
+
 from hep import clock, store
 from hep.core import _task
+
+log = logging.getLogger("hep.timers")
 
 # Больше двух шагов за вызов не бывает (timeout → offered → expire; timeout → submitted → settled);
 # предел — страховка от бесконечного цикла, если правило когда-нибудь перестанет менять состояние.
@@ -83,12 +87,16 @@ def apply_due(conn, task_id) -> int:
 
 def sweep(conn, cfg=None) -> int:
     """Вход цикла бота: задачи с вышедшими сроками (по индексам `(state, срок)`), по каждой `apply_due`
-    в своей транзакции. Возвращает число изменённых задач. `cfg` не нужен: функции переходов читают
-    настройки сами (`cfg=None`)."""
+    в своей транзакции. Возвращает число успешно изменённых задач. Ошибка одной задачи (R55) откатывает
+    только её транзакцию, пишется в лог с `task_id`, и `sweep` идёт к следующей: исключение ловится вне
+    транзакции, поэтому R11 не нарушается. `cfg` не нужен: функции переходов читают настройки сами."""
     now = clock.iso(clock.now())
     ids = sorted(r["id"] for r in conn.execute(_SWEEP_SQL, {"now": now}).fetchall())
     changed = 0
     for task_id in ids:
-        with store.tx(conn):
-            changed += apply_due(conn, task_id)
+        try:
+            with store.tx(conn):
+                changed += apply_due(conn, task_id)
+        except Exception:
+            log.exception("sweep: таймер задачи %s упал, задача пропущена", task_id)
     return changed
