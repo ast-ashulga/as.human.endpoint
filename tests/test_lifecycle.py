@@ -10,7 +10,7 @@ from datetime import timedelta
 import pytest
 
 from hep import clock, haatpay, store, templates
-from hep.core import _task, executors, lifecycle
+from hep.core import _task, executors, lifecycle, timers
 from hep.core import available_tasks, cancel_task, hide, abort, my_tasks, submit, take
 from hep.errors import HepError
 from tests.helpers import hep_env, init_db, make_draft, make_task
@@ -623,3 +623,77 @@ def test_cancel_foreign_task_not_found_before_timers_r45(env, monkeypatch):
         cancel_task(conn, agent_id=AGENT, task_id=tid, reason="своя", mandate_id=MND)
     assert code(e) == "too_late" and e.value.details == {"state": "expired"}
     assert calls == [tid]
+
+
+# ---------------------------------------------------------------------------------------------- T37: R72, R73
+
+def test_routed_abort_closes_like_accept_by_expiry_in_one_transaction(env):
+    """R73: отказ адресата закрывает задачу сразу тем же путём, что истечение `accept_by`: `expired`, деньги
+    принципалу, резерв мандата снят, `task.expired` записан; исход для бота — `closed`, а не `requeued`."""
+    cfg, conn = env
+    before = bal(conn)
+    tid = mk(conn, cfg, route_to="@u2")["id"]
+    offer_sent(conn, tid, ["tg2"])
+    take(conn, executor_id="tg2", task_id=tid, cfg=cfg)
+    assert ledger(conn)["reserved"] > 0
+    assert abort(conn, executor_id="tg2", task_id=tid, reason="не моё", cfg=cfg) == "closed"
+    t = load(conn, tid)
+    assert t["state"] == "expired" and t["executor_id"] is None
+    assert t["aborts"][0]["reason"] == "не моё"                       # причина видна агенту в aborts
+    assert t["extra"]["refund"]["amount"] == t["reward"]
+    assert_refunded(conn, before)                                      # кошелёк, резерв, haatpay.audit().ok
+    assert len(events_of(conn, tid, "task.expired")) == 1
+    assert events_of(conn, tid, "task.offered")[1:] == []              # без переназначения
+    # тот же итог по `accept_by`: сравниваем структуру возврата
+    other = mk(conn, cfg, route_to="@u2")["id"]
+    clock.advance(timedelta(hours=25))
+    with store.tx(conn):
+        timers.apply_due(conn, other)                                  # ленивые таймеры: accept_by вышел
+    o = load(conn, other)
+    assert o["state"] == "expired" and set(o["extra"]["refund"]) == set(t["extra"]["refund"])
+
+
+def test_unrouted_abort_stays_offered_and_aborter_gets_no_cancel(env):
+    """Неадресная задача после отказа остаётся `offered` (как раньше); при отмене агентом `task.cancelled`
+    получают доставившие предложение, но не отказавшийся (R72)."""
+    cfg, conn = env
+    tid = mk(conn, cfg)["id"]
+    offer_sent(conn, tid, ["tg2", "tg3"])
+    take(conn, executor_id="tg2", task_id=tid, cfg=cfg)
+    assert abort(conn, executor_id="tg2", task_id=tid, reason="не могу", cfg=cfg) == "requeued"
+    assert load(conn, tid)["state"] == "offered"
+    cancel_task(conn, agent_id=AGENT, task_id=tid, reason="не нужно", mandate_id=MND)
+    [ev] = events_of(conn, tid, "task.cancelled")
+    assert recipients(conn, ev["id"]) == ["tg3"]
+
+
+def test_hider_gets_no_cancel_either(env):
+    """R72 для «Скрыть»: попавший в `excluded` через `hide` отмены невзятой задачи тоже не получает."""
+    cfg, conn = env
+    tid = mk(conn, cfg)["id"]
+    offer_sent(conn, tid, ["tg2", "tg3"])
+    hide(conn, executor_id="tg2", task_id=tid)
+    cancel_task(conn, agent_id=AGENT, task_id=tid, reason="не нужно", mandate_id=MND)
+    [ev] = events_of(conn, tid, "task.cancelled")
+    assert recipients(conn, ev["id"]) == ["tg3"]
+
+
+def test_routed_abort_close_failure_rolls_back_whole_abort(env, monkeypatch):
+    """R73: закрытие — часть транзакции `abort`. Сбой возврата денег откатывает всё: задача по-прежнему
+    `accepted` у исполнителя, ни записи в `aborts`, ни события `task.aborted`, резерв мандата на месте."""
+    cfg, conn = env
+    tid = mk(conn, cfg, route_to="@u2")["id"]
+    take(conn, executor_id="tg2", task_id=tid, cfg=cfg)
+    reserved = ledger(conn)["reserved"]
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("haatpay недоступен")
+
+    with monkeypatch.context() as m:
+        m.setattr(haatpay, "create_refund", boom)
+        with pytest.raises(RuntimeError):
+            abort(conn, executor_id="tg2", task_id=tid, reason="не моё", cfg=cfg)
+    t = load(conn, tid)
+    assert t["state"] == "accepted" and t["executor_id"] == "tg2" and t["aborts"] == []
+    assert events_of(conn, tid, "task.aborted") == [] and events_of(conn, tid, "task.expired") == []
+    assert ledger(conn)["reserved"] == reserved and haatpay.audit(conn)["ok"]
