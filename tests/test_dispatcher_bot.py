@@ -170,12 +170,18 @@ def test_pending_approve_flow(w):
 
 
 def test_approve_blocked_template_shows_message(w):
-    rec = w.draft()
+    # R66/R66a: /block отклоняет pending-задачи, поэтому «pending у заблокированного» строится напрямую
+    rec = w.draft(status="blocked", blocked_reason="опасно")
     task = w.pending(rec)
-    dispatch.block_template(w.conn, ref=rec["ref"], reason="опасно", dispatcher_id="tg1", cfg=w.cfg)
     w.h.press(DISP, f"dp:{task['id']}:ok")
     assert "заблокирован" in w.h.last_text(DISP)
     assert w.task(task)["state"] == "pending"
+    # /block черновика с pending-задачей через бота: ответ приходит, задача отклонена
+    rec2 = w.draft("Другой шаблон")
+    task2 = w.pending(rec2)
+    w.h.send_text(DISP, f"/block {rec2['ref']} опасно")
+    assert w.h.last_text(DISP)
+    assert w.version(rec2)["status"] == "blocked" and w.task(task2)["state"] == "rejected"
 
 
 def test_stale_buttons_unknown_task(w):

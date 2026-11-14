@@ -118,9 +118,9 @@ def test_approve_twice_second_is_unavailable(env):
 
 def test_approve_blocked_template_refused(env):
     cfg, conn = env
-    rec = draft(conn)
+    # R66: блокировка отклоняет pending-задачи, поэтому «pending у заблокированного» строится напрямую
+    rec = draft(conn, status="blocked", blocked_reason="опасно")
     task = pending(conn, cfg, rec)
-    dispatch.block_template(conn, ref=rec["ref"], reason="опасно", dispatcher_id=DISP, cfg=cfg)
     with pytest.raises(HepError) as e:
         dispatch.approve_pending(conn, task_id=task["id"], dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "template_blocked"
@@ -282,6 +282,59 @@ def test_block_template(env):
             dispatch.block_template(conn, ref=fresh["ref"], reason=reason, dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_input"
     assert version(conn, fresh)["status"] == "draft"
+
+
+def test_block_rejects_pending_tasks_and_refunds(env):
+    """R66: блокировка черновика отклоняет его `pending`-задачи с возвратом денег."""
+    cfg, conn = env
+    rec = draft(conn)
+    before = haatpay.balance(conn, "principal:demo")
+    t1, t2 = pending(conn, cfg, rec), pending(conn, cfg, rec)
+    assert ledger(conn)["reserved"] == t1["reward"] + t2["reward"]
+    out = dispatch.block_template(conn, ref=rec["ref"], reason="персональные данные", dispatcher_id=DISP, cfg=cfg)
+    assert out["status"] == "blocked" and out["blocked_reason"] == "персональные данные"
+    assert sorted(out["rejected_tasks"]) == sorted([t1["id"], t2["id"]])
+    for t in (t1, t2):
+        got = load(conn, t)
+        assert got["state"] == "rejected"
+        assert got["extra"]["rejection"] == {"reason": "черновик заблокирован: персональные данные"}
+        assert got["extra"]["refund"]["amount"] == t["reward"]
+        assert deliveries(conn, "task.rejected", t["id"]) == []
+    assert haatpay.balance(conn, "principal:demo") == before
+    assert ledger(conn)["reserved"] == 0
+    assert haatpay.audit(conn)["ok"]
+
+
+def test_block_leaves_non_pending_tasks(env):
+    cfg, conn = env
+    rec = draft(conn)
+    offered = make_task(conn, template_ref=rec["ref"], state="offered", cfg=cfg)
+    out = dispatch.block_template(conn, ref=rec["ref"], reason="сомнительно", dispatcher_id=DISP, cfg=cfg)
+    assert out["rejected_tasks"] == []
+    got = load(conn, offered)
+    assert got["state"] == "offered" and "rejection" not in (got.get("extra") or {})
+    assert ledger(conn)["reserved"] == offered["reward"]
+
+
+def test_block_rollback_on_error(env, monkeypatch):
+    """Одна транзакция: сбой возврата на второй задаче откатывает и первую, и блокировку."""
+    cfg, conn = env
+    rec = draft(conn)
+    t1, t2 = pending(conn, cfg, rec), pending(conn, cfg, rec)
+    real, calls = _task.finish_refund, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("сбой")
+        return real(*a, **k)
+    monkeypatch.setattr(_task, "finish_refund", flaky)
+    with pytest.raises(RuntimeError):
+        dispatch.block_template(conn, ref=rec["ref"], reason="нет", dispatcher_id=DISP, cfg=cfg)
+    assert len(calls) == 2
+    assert load(conn, t1)["state"] == "pending" and load(conn, t2)["state"] == "pending"
+    assert ledger(conn)["reserved"] == t1["reward"] + t2["reward"]
+    assert version(conn, rec)["status"] == "draft"
 
 
 # ------------------------------------------------------------------------------------ grant_skills
