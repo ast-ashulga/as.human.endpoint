@@ -251,11 +251,15 @@ def _redo_refusal(conn, task: dict) -> str | None:
 def on_comment(ctx, payload) -> None:
     """Комментарий для доработки или причина спора; ожидание уже снято маршрутизатором. После `until` текст не
     комментарий (R54, R57): он уходит в диалог как обычный ввод (например, ответ на слот). Так же — если человек уже
-    не принципал задачи (R63)."""
+    не принципал задачи (R63) и если задача уже не `submitted` (R90: агент или таймер решили раньше — например,
+    демо-владелец отвечает на слот доработки, которую агент запросил, пока он писал комментарий)."""
     payload = payload if isinstance(payload, dict) else {}
     task_id, decision, message_id = payload.get("task_id") or "", payload.get("decision"), payload.get("message_id")
-    _task_row, refusal = _authorize(ctx, task_id)
+    task_row, refusal = _authorize(ctx, task_id)
     if refusal or app.wait_expired(payload):          # R63: снятый принципал — как снятый диспетчер, обычный ввод
+        dialog.on_input(ctx)
+        return
+    if task_row.get("state") != "submitted":          # R90 (M2): решение уже принято, ждать комментарий нечего
         dialog.on_input(ctx)
         return
     if decision not in ("redo", "dispute"):

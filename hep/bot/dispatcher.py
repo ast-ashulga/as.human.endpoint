@@ -21,6 +21,7 @@
 Карточки (R76, T54): `task.pending` и спор запоминаются (рендереры через notify, `/pending`); кнопка
 («Одобрить», причина отклонения, решение спора, `/resolve`) сразу правит свою карточку — строка исхода, без кнопок
 (`notify.close_pressed`). Остальные диспетчеры видят исход правкой при доставке следующего события задачи.
+`/block` закрывает карточки `task.pending` отклонённых задач во всех чатах реестра (R88).
 Карточка `task.pending` показывает слоты вопросами и вариантами (R82), карточка спора — всё для решения (R77).
 """
 import functools
@@ -599,7 +600,22 @@ def cmd_block(ctx, args) -> None:
         return
     reason = " ".join(parts[1].split())
     record = dispatch.block_template(ctx.conn, ref=parts[0], reason=reason, dispatcher_id=_pid(ctx), cfg=ctx.cfg)
+    _close_blocked(ctx, record.get("rejected_tasks") or [])
     ctx.reply(f"Шаблон {record['ref']} заблокирован: {reason}")
+
+
+def _close_blocked(ctx, task_ids) -> None:
+    """R88: карточки `task.pending` отклонённых блокировкой задач — во всех чатах из реестра — получают строку
+    «⛔ Отклонено: черновик заблокирован» и теряют кнопки (`notify.close_card`: best-effort, сбой правки не мешает
+    блокировке, которая уже состоялась)."""
+    from hep.bot import notify
+    for task_id in task_ids:
+        try:
+            for card in app.cards_of(ctx.conn, task_id):
+                if card.get("kind") == "pending":
+                    notify.close_card(ctx.conn, ctx.adapter, task_id, card, notify.LINE_BLOCKED)
+        except Exception:
+            log.warning("карточки задачи %s после /block не поправлены", task_id, exc_info=True)
 
 
 @_cmd("grant")

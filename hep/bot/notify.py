@@ -28,6 +28,9 @@ WARNING, карточка остаётся в реестре, следующее
 слишком старое) — WARNING, карточка забыта, доставка идёт дальше. Сбой альбома фото после отправленной карточки —
 WARNING, доставка засчитывается, карточка не повторяется. `template.created` разбирается в конце шага
 и не шлётся, если в этом же шаге получателю доставлена карточка `task.pending` той же версии шаблона (R82).
+В одном шаге доставки один чат получает альбом фото задачи не больше одного раза (R90, M6) и одну карточку задачи
+одного вида (`(role, kind)`): например, две `task.submitted` одной задачи в одном шаге (сдача, доработка и возврат
+между шагами бота) дают одну карточку «📥 Сдано» с одним альбомом.
 """
 import logging
 import re
@@ -120,6 +123,24 @@ def _untaken_for(conn, event, recipient: str) -> bool:
     return task is not None and task.get("executor_id") != recipient
 
 
+def _delivered_to(conn, kind: str, task_id, recipient: str) -> bool:
+    """Доставлено ли получателю событие `kind` этой задачи (`delivered_at` не NULL)."""
+    with store.tx(conn):
+        return conn.execute(
+            "SELECT 1 FROM event_delivery d JOIN events e ON e.id = d.event_id WHERE e.kind = ? "
+            "AND e.task_id = ? AND d.recipient = ? AND d.delivered_at IS NOT NULL LIMIT 1",
+            (kind, task_id, recipient)).fetchone() is not None
+
+
+def _card_only(conn, event, recipient: str) -> bool:
+    """R88: отмена/истечение задачи, которую получатель не брал, а получал не предложение (`task.offered`), а
+    запрос одобрения (`task.pending`) — он здесь как диспетчер с карточкой «на одобрение»: только правка карточки
+    (`_refresh_cards`), нового сообщения нет. То же правило, по которому ядро выбирает этих получателей."""
+    task_id = event["task_id"]
+    return (_untaken_for(conn, event, recipient) and _delivered_to(conn, "task.pending", task_id, recipient)
+            and not _delivered_to(conn, "task.offered", task_id, recipient))
+
+
 @renderer("task.settled")
 def render_settled(conn, cfg, event, recipient, ctx):
     """Исполнителю — «принято, +N ħ». Принципал (R76) тоже получатель, но ему — только правка карточки «📥 Сдано»:
@@ -133,6 +154,8 @@ def render_settled(conn, cfg, event, recipient, ctx):
 
 @renderer("task.cancelled")
 def render_cancelled(conn, cfg, event, recipient, ctx):
+    if _card_only(conn, event, recipient):
+        return []
     title = _title(conn, event["task_id"])
     if _untaken_for(conn, event, recipient):
         return [(_clip(f"⛔ Предложение „{title}“ отменено"), None, [])]
@@ -143,6 +166,8 @@ def render_cancelled(conn, cfg, event, recipient, ctx):
 
 @renderer("task.expired")
 def render_expired(conn, cfg, event, recipient, ctx):
+    if _card_only(conn, event, recipient):
+        return []
     title = _title(conn, event["task_id"])
     if _untaken_for(conn, event, recipient):
         return [(_clip(f"⛔ Предложение „{title}“ закрыто: срок вышел"), None, [])]
@@ -244,6 +269,7 @@ LINE_CANCELLED = "⛔ Отменено"
 LINE_EXPIRED = "⏰ Срок вышел"
 LINE_APPROVED = "✅ Одобрено"
 LINE_REJECTED = "⛔ Отклонено"
+LINE_BLOCKED = "⛔ Отклонено: черновик заблокирован"
 _ENDED = {"task.cancelled": LINE_CANCELLED, "task.expired": LINE_EXPIRED}
 
 
@@ -489,6 +515,8 @@ def deliver_pending(bot) -> int:
     rows = ([r for r in rows if r["kind"] != "template.created"]
             + [r for r in rows if r["kind"] == "template.created"])
     shown: set[tuple[str, str]] = set()          # (получатель, ref шаблона) доставленных карточек task.pending
+    albums: set[tuple[int, str]] = set()         # (чат, задача): альбом фото задачи уже ушёл в этом шаге (R90, M6)
+    cards: set[tuple[int, str, tuple]] = set()   # (чат, задача, (роль, вид)): карточка уже ушла в этом шаге
     for row in rows:
         kind, recipient = row["kind"], row["recipient"]
         what = f"событие {row['event_id']} ({kind}) → {recipient}"
@@ -511,11 +539,20 @@ def deliver_pending(bot) -> int:
             messages = handler(bot.conn, bot.cfg, row, recipient, _delivery_ctx(bot, recipient, chat_id))
             for message in messages or []:
                 text, buttons, photos, card = _unpack(message)
+                task_id = row.get("task_id")
+                if card and task_id and (chat_id, task_id, tuple(card)) in cards:
+                    log.info("%s: такая карточка задачи уже ушла в этот чат в этом шаге, вторую не шлём", what)
+                    continue
                 message_id = bot.adapter.send(chat_id, _clip(text), buttons or None)
-                if card and row.get("task_id"):
-                    remember_card(bot.conn, row["task_id"], chat_id, card[0], card[1], message_id, _clip(text))
-                if photos:
+                if card and task_id:
+                    remember_card(bot.conn, task_id, chat_id, card[0], card[1], message_id, _clip(text))
+                    cards.add((chat_id, task_id, tuple(card)))
+                if photos and task_id and (chat_id, task_id) in albums:
+                    log.info("%s: альбом фото задачи уже ушёл в этот чат в этом шаге, повтор не шлём", what)
+                elif photos:
                     _send_photos(bot, chat_id, photos, what)
+                    if task_id:
+                        albums.add((chat_id, task_id))
         except Exception as e:
             if _on_error(bot, row, what, e):
                 break          # сеть / лимит / сервер: повторим на следующем шаге, остальные не пробуем

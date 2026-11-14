@@ -683,3 +683,78 @@ def test_username_looking_like_chat_id_is_not_dispatcher(tmp_path, monkeypatch, 
     finally:
         h.close()
         conn.close()
+
+
+# ------------------------------------------------------------------------------------- T56: /block и pending-карточки (R88)
+
+LINE_BLOCKED = "⛔ Отклонено: черновик заблокирован"
+
+
+def _pending_card(w, task, chat=DISP):
+    return next(c for c in app.cards_of(w.conn, task["id"]) if c["chat_id"] == chat and c["kind"] == "pending")
+
+
+def _message(w, chat, message_id):
+    return next(m for m in w.h.adapter.outbox if m["chat_id"] == chat and m["message_id"] == message_id)
+
+
+def test_block_closes_pending_card_of_rejected_task(w):
+    """I1: /block отклоняет pending-задачи черновика — их карточка закрывается строкой исхода, без кнопок."""
+    rec = w.draft("Другой шаблон")
+    task = w.pending(rec)
+    card = _pending_card(w, task)
+    w.h.send_text(DISP, f"/block {rec['ref']} опасно")
+    assert w.task(task)["state"] == "rejected"
+    msg = _message(w, DISP, card["message_id"])
+    assert msg["buttons"] is None
+    assert msg["text"].endswith("\n\n" + LINE_BLOCKED)
+    assert app.cards_of(w.conn, task["id"]) == []
+    assert w.h.last_text(DISP) == f"Шаблон {rec['ref']} заблокирован: опасно"
+
+
+def test_block_closes_pending_cards_in_every_chat(w):
+    """Карточка `task.pending` у другого диспетчера (другой чат) тоже закрывается: реестр знает все чаты."""
+    rec = w.draft("Другой шаблон")
+    task = w.pending(rec)
+    other = w.h.adapter.send(QA, "карточка у второго диспетчера", [[("✅ Одобрить", f"dp:{task['id']}:ok")]])
+    app.remember_card(w.conn, task["id"], QA, "dispatcher", "pending", other)
+    w.h.send_text(DISP, f"/block {rec['ref']} опасно")
+    assert _message(w, QA, other)["buttons"] is None
+    assert app.cards_of(w.conn, task["id"]) == []
+
+
+def test_block_without_pending_tasks_edits_nothing(w):
+    rec = w.draft("Другой шаблон")
+    w.h.send_text(DISP, f"/block {rec['ref']} опасно")
+    assert w.h.adapter.edits == [] and w.h.adapter.cleared == []
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_pending_task_closed_dispatcher_gets_only_card_edit(w, kind):
+    """R88: отмена агентом / истечение задачи, не дошедшей до `offered`, — диспетчеру только правка карточки."""
+    from hep.core import lifecycle
+    task = w.pending(w.draft())
+    card = _pending_card(w, task)
+    before = len(w.h.texts(DISP))
+    if kind == "task.cancelled":
+        core.cancel_task(w.conn, agent_id="test-agent", task_id=task["id"], reason="не нужно")
+    else:
+        with store.tx(w.conn):
+            lifecycle.expire(w.conn, _task.load(w.conn, task["id"]), "срок вышел")
+    w.h.step()
+    assert len(w.h.texts(DISP)) == before                          # нового сообщения нет
+    line = "⛔ Отменено" if kind == "task.cancelled" else "⏰ Срок вышел"
+    msg = _message(w, DISP, card["message_id"])
+    assert msg["text"].endswith("\n\n" + line) and msg["buttons"] is None
+    assert app.cards_of(w.conn, task["id"]) == []
+    assert store.pending_deliveries(w.conn) == []
+
+
+def test_pending_task_cancelled_dispatcher_without_card_gets_nothing(w):
+    """Карточки нет (например, её рендер был пуст), а доставка `task.pending` отмечена — всё равно ни строки."""
+    task = w.pending(w.draft())
+    app.forget_cards(w.conn, task["id"], app.cards_of(w.conn, task["id"]))
+    before = len(w.h.adapter.outbox)
+    core.cancel_task(w.conn, agent_id="test-agent", task_id=task["id"], reason="не нужно")
+    w.h.step()
+    assert len(w.h.adapter.outbox) == before
