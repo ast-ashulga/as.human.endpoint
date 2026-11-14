@@ -421,3 +421,85 @@ def test_review_only_own_mandates(env, bot):
     bot.send_text(4, "/review")
     assert bot.last_text(4) == "Заданий, ждущих приёмки, нет"
 
+
+
+# --- R53: отмена, TTL и сбой при решении --------------------------------------------------------------------------
+
+def await_of(conn, chat=PRINCIPAL):
+    return (store.doc_get(conn, "dialog", f"tg{chat}") or {}).get("await")
+
+
+def test_cancel_button_clears_pending_comment(env, bot, monkeypatch):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo")
+    assert bot.buttons(PRINCIPAL) == [("✖️ Отмена", f"pr:{task['id']}:cancel")]
+    assert await_of(conn)["kind"] == "principal_comment"
+    calls = count_review_calls(monkeypatch)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:cancel")
+    assert bot.last_text(PRINCIPAL) == "Отменено"
+    assert not await_of(conn)
+    bot.send_text(PRINCIPAL, "Это уже не комментарий")
+    assert calls == [] and state_of(conn, task["id"])["state"] == "submitted"
+
+
+def test_cancel_by_non_principal_refused(env, bot):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    bot.press(WORKER, f"pr:{task['id']}:cancel")
+    assert bot.last_text(WORKER) == "Это действие вам недоступно"
+
+
+def test_other_pr_press_and_review_command_clear_pending(env, bot, monkeypatch):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo")
+    bot.send_text(PRINCIPAL, "/review")
+    assert not await_of(conn)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:disp")
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo")                       # новое ожидание заменяет прежнее
+    assert await_of(conn)["payload"]["decision"] == "redo"
+
+
+def test_comment_after_ttl_is_not_sent(env, bot, frozen_clock, monkeypatch):
+    from datetime import timedelta
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo")
+    calls = count_review_calls(monkeypatch)
+    frozen_clock.advance(timedelta(minutes=11))
+    bot.send_text(PRINCIPAL, "Привет, это не комментарий")
+    assert calls == [] and state_of(conn, task["id"])["state"] == "submitted"
+    assert "не принят" in bot.last_text(PRINCIPAL) and not await_of(conn)
+
+
+def test_comment_within_ttl_is_sent(env, bot, frozen_clock):
+    from datetime import timedelta
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo")
+    frozen_clock.advance(timedelta(minutes=9))
+    bot.send_text(PRINCIPAL, "Переснимите")
+    assert state_of(conn, task["id"])["state"] == "accepted"
+
+
+def test_unexpected_error_rearms_comment(env, bot, monkeypatch):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:disp")
+    real = core.review_task
+
+    def boom(*a, **kw):
+        raise RuntimeError("сбой")
+    monkeypatch.setattr(core, "review_task", boom)
+    bot.send_text(PRINCIPAL, "Причина спора")
+    assert "ещё раз" in bot.last_text(PRINCIPAL)
+    assert await_of(conn)["payload"]["decision"] == "dispute"
+    monkeypatch.setattr(core, "review_task", real)
+    bot.send_text(PRINCIPAL, "Причина спора")
+    assert state_of(conn, task["id"])["state"] == "disputed"

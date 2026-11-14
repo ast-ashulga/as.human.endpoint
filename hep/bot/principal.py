@@ -12,6 +12,7 @@
 `nothing_to_review` → «Агент уже принял решение: …». `HepError` ловим сами.
 """
 import logging
+from datetime import timedelta
 
 from hep import clock, core, store
 from hep.bot import app
@@ -33,8 +34,12 @@ TEXT_TOO_LATE = "Доработку запросить уже нельзя: ср
 TEXT_NOTHING = "Заданий, ждущих приёмки, нет"
 TEXT_STALE = "Кнопка устарела"
 MAX_SUMMARY_TEXT = 60
+TEXT_CANCELLED = "Отменено"
+TEXT_EXPIRED = "Время ожидания комментария вышло, текст не принят: нажмите «Доработать» или «Оспорить» заново"
+TEXT_RETRY = "Не получилось отправить решение, напишите комментарий ещё раз"
+COMMENT_TTL = timedelta(minutes=10)          # R53: ожидание комментария не захватывает чужой текст дольше
 
-ACTIONS = {"acc": "accept", "redo": "redo", "disp": "dispute"}
+ACTIONS = {"acc": "accept", "redo": "redo", "disp": "dispute", "cancel": "cancel"}
 
 
 # --- сообщение о сданном результате --------------------------------------------------------------------------------
@@ -183,11 +188,36 @@ def _failure_text(ctx, task_id: str, e: HepError) -> str:
     return e.message or TEXT_STALE
 
 
+# --- ожидание комментария (R53) --------------------------------------------------------------------------------------
+
+def _expect_comment(ctx, task_id: str, decision: str, message_id) -> None:
+    ctx.expect_text("principal_comment", {"task_id": task_id, "decision": decision, "message_id": message_id,
+                                          "at": clock.iso(clock.now())})
+
+
+def _drop_pending(ctx) -> None:
+    """Снять ожидание комментария этого человека (чужое ожидание, например диалога, не трогаем)."""
+    with store.tx(ctx.conn):
+        data = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
+        wait = data.get("await") if data else None
+        if isinstance(wait, dict) and wait.get("kind") == "principal_comment":
+            data["await"] = None
+            store.doc_put(ctx.conn, "dialog", ctx.executor["id"], data)
+
+
+def _expired(payload: dict) -> bool:
+    try:
+        return clock.now() - clock.parse_iso(payload["at"]) > COMMENT_TTL
+    except (KeyError, TypeError, ValueError):
+        return True                           # без отметки времени ожидание считаем устаревшим
+
+
 # --- кнопки ------------------------------------------------------------------------------------------------------------
 
 @callback("pr")
 def on_press(ctx) -> None:
     """`pr:<task_id>:acc|redo|disp`."""
+    _drop_pending(ctx)                                # любое нажатие pr: заменяет или отменяет прежнее ожидание
     parts = ctx.ev.data.split(":")
     task_id, action = (parts[1], parts[2]) if len(parts) == 3 else ("", "")
     task, refusal = _authorize(ctx, task_id)
@@ -199,6 +229,10 @@ def on_press(ctx) -> None:
         ctx.reply(TEXT_STALE)
         return
     message_id = ctx.ev.message_id
+    if decision == "cancel":
+        _clear(ctx, message_id)
+        ctx.reply(TEXT_CANCELLED)
+        return
     if decision == "accept":
         _decide(ctx, task_id, "accept", None, message_id)
         return
@@ -206,8 +240,8 @@ def on_press(ctx) -> None:
         _clear(ctx, message_id)
         ctx.reply(_decided_text(ctx.conn, task_id))
         return
-    ctx.expect_text("principal_comment", {"task_id": task_id, "decision": decision, "message_id": message_id})
-    ctx.reply(TEXT_ASK_COMMENT)
+    _expect_comment(ctx, task_id, decision, message_id)
+    ctx.reply(TEXT_ASK_COMMENT, [[("✖️ Отмена", f"pr:{task_id}:cancel")]])
 
 
 @awaiting("principal_comment")
@@ -222,6 +256,9 @@ def on_comment(ctx, payload) -> None:
     if decision not in ("redo", "dispute"):
         ctx.reply(TEXT_STALE)
         return
+    if _expired(payload):
+        ctx.reply(TEXT_EXPIRED)
+        return
     _decide(ctx, task_id, decision, ctx.ev.text, message_id, payload)
 
 
@@ -231,12 +268,21 @@ def _decide(ctx, task_id: str, decision: str, comment, message_id, payload=None)
                                 actor_id=ctx.executor["id"], cfg=ctx.cfg)
     except HepError as e:
         if e.code == "bad_input" and payload is not None:       # пустой комментарий: спросить ещё раз
-            ctx.expect_text("principal_comment", payload)
+            _expect_comment(ctx, task_id, decision, message_id)
             ctx.reply(TEXT_BLANK)
             return
         if e.code in ("nothing_to_review", "task_not_found", "forbidden"):
             _clear(ctx, message_id)
         ctx.reply(_failure_text(ctx, task_id, e))
+        return
+    except Exception:
+        if payload is None:
+            raise
+        log.exception("review %s (%s): неожиданная ошибка, ожидание комментария восстановлено", task_id, decision)
+        if ctx.conn.in_transaction:
+            ctx.conn.rollback()
+        _expect_comment(ctx, task_id, decision, message_id)
+        ctx.reply(TEXT_RETRY)
         return
     _clear(ctx, message_id)
     if decision == "accept":
@@ -253,6 +299,7 @@ def _decide(ctx, task_id: str, decision: str, comment, message_id, payload=None)
 @command("review", role="principal")
 def cmd_review(ctx) -> None:
     """Задачи в `submitted` мандатов, где человек — принципал, с теми же кнопками (и фото)."""
+    _drop_pending(ctx)
     with store.tx(ctx.conn):
         mine, mandates = [], {}
         rows = ctx.conn.execute("SELECT id, mandate_id FROM task WHERE state = 'submitted' "
