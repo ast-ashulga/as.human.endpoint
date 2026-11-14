@@ -4,10 +4,10 @@ title: После прогона — ядро: название задачи, р
 wave: 2
 stage: 4
 lane: core
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: opus-impl
 depends_on: [T27, T35, T50]
 files: [spec/template.schema.json, spec/templates/walk.yaml, spec/templates/ui_test.yaml, spec/templates/review_merge.yaml, hep/slots.py, hep/core/create.py, hep/core/views.py, hep/core/dispatch.py, hep/core/__init__.py, tests/test_slots.py, tests/test_views.py, tests/test_templates_load.py, tests/test_human.py, tests/test_dispatch_core.py, tests/test_catalog.py, tests/test_core_skeleton.py, tests/test_core_base.py, tests/test_mcp_tools.py, tests/test_e2e_skeleton.py, tests/test_mcp_skeleton.py]
 verify: pytest -q

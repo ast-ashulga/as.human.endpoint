@@ -4,10 +4,10 @@ title: После прогона — ядро: адресный отказ за�
 wave: 2
 stage: 4
 lane: core
-status: todo
+status: in_progress
 model: sonnet
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [T27, T35]
 files: [hep/core/lifecycle.py, hep/core/events.py, hep/core/review.py, tests/test_lifecycle.py, tests/test_events.py, tests/test_review.py, tests/test_timers.py]
 verify: pytest -q tests/test_lifecycle.py tests/test_events.py tests/test_review.py tests/test_timers.py
