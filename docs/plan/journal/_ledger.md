@@ -31,3 +31,4 @@
 - 2026-11-14  T26 impl done 6c21e9d (657 passed), 3 оговорки → R41 (agent_id не в executor_view), R42 (лимит ядра 200, 100 в T50), R43 (extra.last_comment; сообщено T24) → ревью. Выдана T41 sonnet-impl.
 - 2026-11-14  T25 ревью (sonnet): Approved; слит, done (675 passed). R44 (hep_env для тестов возврата), contracts §8 о cfg=None обновлён; сообщено T23, T24.
 - 2026-11-14  T40 impl done 557c3c8 (661 passed) → ревью. Выдана T42 haiku-impl.
+- 2026-11-14  T24 impl done a28ba52 (703 passed, advisor да) → ревью opus. Для T22: auto_settle принимает accepted с ever_submitted (переводит в submitted и закрывает); resolve/auto_settle/dispute_deadline без cfg — комиссия из окружения. Выдана T30 sonnet-impl.
