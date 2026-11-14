@@ -4,7 +4,7 @@ title: Бот — слот photo (скачивание, sha256, счётчик, 
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: review
 model: sonnet
 advisor: false
 owner: sonnet-impl
