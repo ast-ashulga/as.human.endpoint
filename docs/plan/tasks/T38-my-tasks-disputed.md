@@ -4,7 +4,7 @@ title: После прогона — ядро: my_tasks отдаёт задач�
 wave: 2
 stage: 4
 lane: core
-status: in_progress
+status: done
 model: haiku
 advisor: false
 owner: haiku-impl

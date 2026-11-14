@@ -4,7 +4,7 @@ title: После прогона — карточки принципала и д
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: done
 model: opus
 advisor: true
 owner: opus-impl
