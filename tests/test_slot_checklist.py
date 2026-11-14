@@ -10,7 +10,7 @@ import yaml
 
 from hep import haatpay, slots, store, templates
 from hep.bot import app
-from hep.bot.adapter import FakeAdapter, InButton, InText
+from hep.bot.adapter import FakeAdapter, InButton, InLocation, InPhoto, InText
 from hep.bot.slot_ui import checklist as ck
 from hep.core import executors, human, take
 
@@ -159,6 +159,18 @@ def test_empty_items_complete_with_text(adapter, content, slot):
     ev = InText(CHAT, text="готово")
     assert ck.handle(Ctx(adapter, ev), task, slot, 0, {}, ev) == ("done", [])
     assert slots.check_value(slot, [], rendered=task["rendered"]) == []
+
+
+@pytest.mark.parametrize("ev", [InPhoto(CHAT, file_id="f", unique_id="u"), InLocation(CHAT, lat=1, lon=2)])
+def test_empty_items_not_closed_by_non_text(adapter, slot, ev):
+    """T48: пустой чек-лист закрывается только текстом; фото и геопозиция — подсказка, слот остаётся."""
+    task = {"task_id": TID, "rendered": {"items": {"steps": []}}, "progress": {"k": 1, "n": 1}}
+    assert ck.handle(Ctx(adapter, ev), task, slot, 0, {}, ev) == ("stay", None)
+    assert adapter.last(CHAT)["text"] == ck.EMPTY_HINT
+
+
+def test_summary_of_empty_list_is_dash(slot):
+    assert ck.summary(slot, []) == "—"
 
 
 # --- сквозной тест: настоящий движок диалога (Bot.step) ----------------------------------------------------------

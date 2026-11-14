@@ -6,12 +6,14 @@
 
 | состояние          | условие                                  | действие                                         |
 | pending, offered   | now ≥ accept_by или now ≥ deadline_at    | lifecycle.expire                                 |
-| accepted           | now ≥ complete_by                        | lifecycle.timeout (как abort)                    |
+| accepted           | now ≥ complete_by                        | lifecycle.timeout (как abort; ≥ work_by → expire)|
 | accepted           | now ≥ deadline_at                        | результат был → review.auto_settle, нет → expire |
 | submitted          | now ≥ review_by                          | review.auto_settle                               |
 | disputed           | now ≥ deadline_at                        | review.dispute_deadline                          |
 
-Срок `NULL` — не срок (у `pending` нет `accept_by`). Статус мандата таймеры не проверяют (T20, R23).
+Срок `NULL` — не срок (у `pending` нет `accept_by`). `submitted` закрывает только `review_by`: его ставят при
+каждой сдаче и возврате в `submitted`, не позже `deadline_at`; `submitted` без `review_by` таймеры не трогают.
+Статус мандата таймеры не проверяют (T20, R23).
 `apply_due` зовут только после проверки, что задача принадлежит вызывающему (R45); `sweep` — вход цикла бота.
 """
 import logging
@@ -21,7 +23,7 @@ from hep.core import _task
 
 log = logging.getLogger("hep.timers")
 
-# Больше двух шагов за вызов не бывает (timeout → offered → expire; timeout → submitted → settled);
+# Больше двух шагов за вызов не бывает (timeout → submitted → settled);
 # предел — страховка от бесконечного цикла, если правило когда-нибудь перестанет менять состояние.
 _MAX_STEPS = 8
 
@@ -82,6 +84,8 @@ def apply_due(conn, task_id) -> int:
             if task is None or task["state"] in _task.TERMINAL or not _step(conn, task, now):
                 break
             changed = 1
+        else:
+            log.warning("apply_due: задача %s меняется дольше %d шагов, остановлено", task_id, _MAX_STEPS)
     return changed
 
 
@@ -89,7 +93,11 @@ def sweep(conn, cfg=None) -> int:
     """Вход цикла бота: задачи с вышедшими сроками (по индексам `(state, срок)`), по каждой `apply_due`
     в своей транзакции. Возвращает число успешно изменённых задач. Ошибка одной задачи (R55) откатывает
     только её транзакцию, пишется в лог с `task_id`, и `sweep` идёт к следующей: исключение ловится вне
-    транзакции, поэтому R11 не нарушается. `cfg` не нужен: функции переходов читают настройки сами."""
+    транзакции, поэтому R11 не нарушается. `cfg` не нужен: функции переходов читают настройки сами.
+    Вызывается только вне транзакции (`RuntimeError`): внутри чужой транзакции ошибка одной задачи откатила бы
+    все."""
+    if getattr(conn, "_tx_depth", 0) > 0 or conn.in_transaction:
+        raise RuntimeError("timers.sweep вызывается вне транзакции")
     now = clock.iso(clock.now())
     ids = sorted(r["id"] for r in conn.execute(_SWEEP_SQL, {"now": now}).fetchall())
     changed = 0

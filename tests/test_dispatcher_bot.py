@@ -211,6 +211,36 @@ def test_pending_reject_asks_reason_then_blocks(w):
     assert w.task(task)["state"] == "rejected"
 
 
+def _card_id(w, task):
+    """message_id карточки task.pending (сообщение с кнопкой «Отклонить» этой задачи)."""
+    return next(m["message_id"] for m in w.h.adapter.outbox if m["chat_id"] == DISP and m["buttons"]
+                and any(d == f"dp:{task['id']}:no" for row in m["buttons"] for _, d in row))
+
+
+def test_reject_by_text_clears_pending_card_buttons(w):
+    """T48: после отклонения текстом кнопки карточки task.pending убираются (её message_id лежит в ожидании)."""
+    rec = w.draft()
+    task = w.pending(rec)
+    card = _card_id(w, task)
+    w.h.press_label(DISP, "Отклонить")
+    assert w.awaiting(DISP)["payload"]["message_id"] == card
+    assert (DISP, card) not in w.h.adapter.cleared
+    w.h.send_text(DISP, "Персональные данные")
+    assert w.task(task)["state"] == "rejected"
+    assert (DISP, card) in w.h.adapter.cleared
+
+
+def test_reject_text_after_task_gone_clears_card(w):
+    rec = w.draft()
+    task = w.pending(rec)
+    card = _card_id(w, task)
+    w.h.press_label(DISP, "Отклонить")
+    dispatch.approve_pending(w.conn, task_id=task["id"], dispatcher_id="tg1", cfg=w.cfg)     # успел другой
+    w.h.send_text(DISP, "поздно")
+    assert "Задание уже обработано" in w.h.texts(DISP)           # за ним может прийти само предложение
+    assert (DISP, card) in w.h.adapter.cleared
+
+
 def test_reject_reason_survives_restart(w):
     rec = w.draft()
     task = w.pending(rec)
@@ -544,7 +574,8 @@ def test_non_dispatcher_cannot_press_dispatcher_buttons(w, spy):
                         "payload": {"task_id": pend["id"], "until": clock.iso(clock.now() + timedelta(minutes=5))}}
         store.doc_put(w.conn, "dialog", "tg2", doc)
     w.h.send_text(QA, "хочу отклонить")
-    assert w.h.last_text(QA) == "Действие недоступно"
+    assert w.h.last_text(QA) == "Сейчас у вас нет задания. /tasks"      # R57: не диспетчер — обычный ввод
+    assert w.awaiting(QA) is None
     assert w.task(pend)["state"] == "pending"
     assert w.task(disp)["state"] == "disputed"
     assert w.version(rec)["status"] == "draft" and w.version(rec)["screened"] is False

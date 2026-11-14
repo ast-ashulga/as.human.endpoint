@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS task (
   agent_id        TEXT NOT NULL,
   template_ref    TEXT NOT NULL,         -- всегда 'id@version'
   executor_id     TEXT,                  -- 'tg<chat_id>'
-  route_to        TEXT,                  -- как передал агент: '@user' или 'tg123'
+  route_to        TEXT,                  -- внутренний адрес: как передал агент ('@user' или 'tg123'); при коротком пути к диспетчеру закреплён за 'tg<id>' (R62)
   parent_task     TEXT,
   reward          INTEGER NOT NULL,
   deal_id         TEXT NOT NULL,
@@ -228,7 +228,7 @@ CREATE TABLE IF NOT EXISTS task (
   decided_by      TEXT CHECK (decided_by IS NULL OR decided_by IN ('agent','principal','auto','dispatcher')),
   input           TEXT NOT NULL DEFAULT '{}',   -- JSON
   rendered        TEXT NOT NULL,                -- JSON {brief, items:{slot:[…]}, near:{slot:{lat,lon,radius_m,strict}}}
-  terms           TEXT NOT NULL,                -- JSON {risk, evidence, skills, offered_to, lenient, net_to_executor}
+  terms           TEXT NOT NULL,                -- JSON {risk, evidence, skills, offered_to (ровно переданное агентом, R62a), lenient, net_to_executor}
   result          TEXT,                         -- JSON {slot_name: value}; фото — с внутренним полем path
   history         TEXT NOT NULL DEFAULT '[]',   -- JSON [{state, at, actor, note}]
   aborts          TEXT NOT NULL DEFAULT '[]',   -- JSON [{executor_id, alias, reason, at}]
@@ -598,7 +598,7 @@ def describe_template(conn, ref, *, dispatcher_id, cfg=None) -> dict       # R31
 def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None) -> dict   # winner: 'executor' | 'caller'
 ```
 
-### Правила ядра волн 2 и финальной (R22–R61)
+### Правила ядра волн 2 и финальной (R22–R63a)
 
 Решения оркестратора и владельца, действующие для кода `hep/core`. Номер в скобках — в [rulings.md](rulings.md).
 
@@ -612,16 +612,17 @@ def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None
 - `lenient` для геопозиции берётся из снимка условий (`terms.lenient`; в боте — `task['lenient']` из `executor_view`), а не из `cfg.geo_lenient` (R25). Снимок ставит только создание: `True` лишь при L1 и включённом флаге, при этом `terms.evidence` сразу `L0`.
 - Описание на месте: `drafts.resolve_inline` возвращает дубль в любом статусе, кроме `blocked`, как `(rec, False)`, в том числе `deprecated`; `core.create` применяет к нему ту же проверку годности для новой задачи, что и к ссылке: `deprecated` → `template_deprecated` с преемником (R49).
 - Получатели `task.offered` и проверка навыков — по снимку `terms.skills`, запасной путь — `assessed.skills` (R34).
-- «Адресат `route_to` — диспетчер» решает одна функция `executors.route_is_dispatcher(conn, route_to, cfg) -> bool`: `target = find_by_handle(route_to)`; `(target and is_dispatcher(target, cfg)) or handle_is_dispatcher(route_to, cfg)`. Её используют `create.py` (`offered` против `pending`) и `views._draft_to_dispatcher` (R58, M4): иначе задача, адресованная по `tg<id>` диспетчера, ушла бы в `pending`, а после «Взять» всё равно считалась проверенной диспетчером.
-- Цели карточки T27 (не отдельные решения): `allow_drafts` проверяется до `drafts.resolve_inline` (описание на месте без права на черновики → `drafts_denied`, черновик не создаётся); `route_to` неверного формата (не `@username` и не `tg<цифры>`) → `bad_input` в проверке конверта.
+- «Адресат `route_to` — диспетчер» решает `executors.dispatcher_route(conn, route_to, cfg) -> str | None` (во что закрепить адрес, или `None`); `executors.route_is_dispatcher(conn, route_to, cfg) -> bool` — `dispatcher_route(...) is not None`. Их используют `create.py` (`offered` против `pending`) и `views._draft_to_dispatcher` (R58, M4): иначе задача, адресованная по `tg<id>` диспетчера, ушла бы в `pending`, а после «Взять» всё равно считалась проверенной диспетчером.
+- Закрепление адреса (R62, R62a). `dispatcher_route`: ровно один зарегистрированный исполнитель с этим адресом (id или ник) и он диспетчер → его `tg<id>`; адрес совпал у нескольких зарегистрированных (одинаковый ник) → `None`, короткого пути нет, задача `pending`; никто не зарегистрирован, но адрес есть в `HEP_DISPATCHERS` → сам адрес (закреплять некого, маршрутизация по нику как раньше). При коротком пути (непроверенный черновик адресован диспетчеру, задача сразу `offered`) `create.py` записывает во **внутреннее** поле `task.route_to` это закреплённое значение: `take` и получатели сверяются по нему, и ник не достанется тому, кто займёт его позже. `terms.offered_to` (ответ `human`, `get_task`, `list_tasks`) остаётся **ровно тем, что передал агент** (`@disp`): `tg<id>` исполнителя, которого агент сам не называл, ему не показывается.
+- `route_to` в проверке конверта (`bad_input`): только `@username` (`[A-Za-z0-9_]+`) или `tg<цифры>` строчными, полное совпадение; `TG123`, `123`, голое имя без `@`, пробелы и не-ASCII отклоняются. Для описания на месте `allow_drafts` проверяется **до** `drafts.resolve_inline` и до маски `template_denied`: без права на черновики → `drafts_denied`, черновик не создаётся (для шаблона по ссылке порядок прежний: маска → черновики).
 
 **Жизненный цикл.**
 - `take` при несовпадении адресата `route_to` → `forbidden`; порядок проверок — как в коде этапа 1: навыки раньше `route_to` (R26).
 - `hide` адресатом `route_to` закрывает задачу через `expire(..., recipients=[])`: адресат уже получил «Скрыто», «срок вышел» ему не шлётся (R59, M2). Не адресат попадает в `excluded`, задача остаётся.
 - Закрытие по `expired` после того, как задачу уже брали (лимит переназначений, адресная задача, abort/timeout), передаёт `recipients=[]`: исполнитель уже получил `task.timeout` или ответ на abort (R46a). Для этого `_task.finish_refund` принимает `recipients` (R48).
-- Таймаут по `work_by` без `ever_submitted` закрывает задачу сразу как `expired` с исходом `closed`: без `requeue` и без мёртвого `task.offered`; `task.timeout` исполнителю — `outcome: 'closed'` (R60). С `ever_submitted` — по-прежнему «вернуть в `submitted`, `review_by` заново»; `complete_by` до `work_by` — как abort.
+Таймаут по `work_by` без `ever_submitted` закрывает задачу сразу как `expired` с исходом `closed`: без `requeue` и без мёртвого `task.offered`; `task.timeout` исполнителю — `outcome: 'closed'` (R60). Правило живёт в `lifecycle._after_abort` (адресная задача или `now >= work_by` → `expired`/`closed`, получатели `[]`), поэтому тот же исход получает и ручной `abort`, нажатый уже после `work_by`. С `ever_submitted` — по-прежнему «вернуть в `submitted`, `review_by` заново»; `complete_by` до `work_by` — как abort.
 - `timers.apply_due` вызывает `review.auto_settle` для `accepted` с `ever_submitted` только при `now >= deadline_at` (R46b).
-- `timers.sweep` обрабатывает каждую задачу в своей транзакции; исключение по одной задаче логируется (`log.exception` с `task_id`) и обход идёт дальше, откат только этой задачи (R55). `apply_due` исключения пропускает. Цель T27: `sweep`, вызванный внутри транзакции, → `RuntimeError`; при исчерпании `_MAX_STEPS` — предупреждение в логе.
+`timers.sweep` обрабатывает каждую задачу в своей транзакции; исключение по одной задаче логируется (`log.exception` с `task_id`) и обход идёт дальше, откат только этой задачи (R55). `apply_due` исключения пропускает. `sweep`, вызванный внутри открытой транзакции, → `RuntimeError`; при исчерпании `_MAX_STEPS` в `apply_due` — предупреждение в логе.
 - Комментарий доработки (`review_task` с `decision='redo'`, агент или принципал) хранится как `extra.last_comment` (перезаписывается при каждом redo); `executor_view.redo_comment` читает его оттуда (R43).
 
 **Виды.**
@@ -760,14 +761,17 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 | `dr` | `dr:<task_id>:executor\|caller` | dispatcher (T45) |
 | `tv` | `tv:<ref>` — «Посмотреть» | dispatcher (T45) |
 
-### Правила бота волн 2 и финальной (R32, R38–R39, R47, R53–R57)
+### Правила бота волн 2 и финальной (R32, R38–R39, R47, R53–R57, R63, R63a)
 
 **Ожидания текста — единый механизм (R53, R54, R57).** Три вида: `abort_other` (причина «Другое», executor), `principal_comment` (комментарий к «Доработать»/«Оспорить», principal), `reject_reason` (причина отклонения черновика, dispatcher); документ `dialog` хранит одно ожидание на человека (`await`, раздел 8).
 1. У каждого запроса есть кнопка «✖️ Отмена», `payload.until = clock.now() + 10 мин` (ISO; сравнение по `clock.now()`), одинаково у всех трёх видов.
 2. Текст после `until` не считается ответом: ожидание снимается, текст уходит в `dialog.on_input(ctx)` (чтобы не потерять ответ на слот) — в том числе в `principal.py`. Снятая роль диспетчера посреди ожидания: текст тоже идёт в `dialog.on_input`, а не «Действие недоступно».
 3. `dialog._begin` и любой старт или рестарт диалога (`start`, `start_redo`, `resume`) **сохраняют** чужое ожидание, как `_save`/`_forget`; сбрасывается только `abort_other` той же задачи, что стартует. Так доставленное уведомление `task.redo` не стирает комментарий принципала, начатый по другой кнопке.
 4. `app.drop_wait` — единственный способ снять ожидание. Его зовут все «✖️ Отмена» (principal/executor/dispatcher), `/start` и любая другая команда перед своей обработкой. «Отменено» отвечаем только если ожидание действительно снято, иначе «Кнопка устарела».
-5. `ctx.expect_text` из любого модуля заменяет ожидание целиком (ожидание одно). «Отмена» под запросом, чьё ожидание уже заменено новым, ничего не снимает: `drop_wait` с видом и задачей старого запроса не совпадает с текущим ожиданием, бот отвечает «Кнопка устарела». Новое ожидание живёт до своей «Отмены», до `until`, до `/start` или любой другой команды.
+5. `ctx.expect_text` из любого модуля заменяет ожидание целиком (ожидание одно). Старая «Отмена» из другого потока не оставляет новое ожидание живым: это чужая кнопка (см. «Кнопки и ожидание»), роутер сначала снимает текущее ожидание, и бот отвечает «Отменено». Ожидание живёт до `until`, до `/start` или любой команды, до кнопки не из своего потока и до окончательного решения.
+6. **Кнопки и ожидание (R63, R63a).** Каждый вид ожидания объявляет свой поток через `app.wait_flow(kind, what=…, cancel=…, buttons={префикс: окончательные действия})`: `principal_comment` → `pr:` (окончательное `acc`), `abort_other` → `abr:` (окончательные — причины кнопкой `0..2`) и `abort:`, `reject_reason` → `dp:` (окончательное `ok`). Роутер `app.py` перед обработкой любой кнопки при живом ожидании зовёт `drop_wait`, кроме случая, когда `app.keeps_wait(wait, data)`: префикс принадлежит потоку этого вида, `data.split(':')[1] == payload.task_id` и последняя часть не окончательное действие. Значит, слоты (`ch:`/`ph:`/`ck:`/`sk:`), `sub:`/`rst:`, `my:`, предложения, кнопки другой задачи и окончательные решения (`pr:<id>:acc`, `dp:<id>:ok`, `abr:<id>:0..2`, `abort:<другая задача>`) сначала снимают ожидание. Направление ошибки безопасное: потерянная причина лучше, чем открытый спор или снятая задача. Снятый посреди ожидания принципал, как и диспетчер, — текст уходит в `dialog.on_input`. «Отменено» отвечают только если ожидание действительно снято (роутером или `drop_wait`), иначе «Кнопка устарела».
+7. **Соглашение о кнопках.** Каждая кнопка потока ожидания несёт `task_id` на позиции `parts[1]`: `<prefix>:<task_id>[:…]`; от этого зависит `keeps_wait`. Новая кнопка такого потока обязана следовать формату.
+8. Если диалог стартует или перезапускается (`start`, `start_redo`, `resume`), пока жив ожидающий текст другой роли, бот добавляет строку «Жду <что> по „<title>“ — ✖️ Отмена» с кнопкой отмены этого ожидания (`wait_flow.cancel`).
 
 **Диалог.**
 - Сводка «Проверьте ответы» показывает `one_line(prompt, 40)` слота (имя слота — если `prompt` пуст); номер шага — «Шаг k. » без знаменателя (условные слоты не дают прыжков `[1/1]` → `[2/2]`). Префикс формирует только `slot_ui.header(task, idx)`; слот-модули зовут `header`, сами номер не пишут, их тесты текст префикса не проверяют (R38, R39).
@@ -775,7 +779,7 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 - Очистка диалога после `abort` (T43) и при `task.cancelled`/`timeout`/`expired` (T46) делается в собственной `store.tx`: `store.doc_get('dialog', executor_id)`, и если его `task_id` совпадает с задачей события — удалить или сбросить через `store.doc_put`; сам `hep/bot/dialog.py` для этого не меняют (R32).
 
 **Уведомления.**
-- `task.redo`: сообщение исполнителю идёт через `ctx.reply` до сообщений `dialog.start_redo`; повтор доставки может повторить уведомление (R56). Цель T48: при доставке задача должна быть `accepted` у этого получателя, иначе `[]`; диспетчерская часть `task.disputed` — только если задача ещё `disputed`.
+`task.redo`: сообщение исполнителю идёт через `ctx.reply` до сообщений `dialog.start_redo`; повтор доставки может повторить уведомление (R56). При доставке задача должна быть `accepted` у этого получателя, иначе `[]`; диспетчерская часть `task.disputed` шлётся, только пока задача ещё `disputed`.
 - `task.refunded` «Спор закрыт» не шлётся тому диспетчеру, который сам решил спор (последний `history.actor` = получатель), остальным шлётся (R56). Для решения в пользу исполнителя такого сообщения нет — открытый вопрос M6 (раздел 8).
 - `task.cancelled`/`task.expired` по невзятой задаче получают только те, кому `task.offered` доставлен (R35, R40); текст «⛔ Предложение „<title>“ отменено» / «закрыто: срок вышел»; кнопки старого предложения не убираются (кнопка отвечает «Задание уже недоступно»). Для адресата, нажавшего «Скрыть», получателей нет (R59).
 

@@ -3,8 +3,10 @@
 Принципал — человек из `principal.telegram` мандата задачи (`events.principal_recipient`). Рендерер `task.submitted`
 (notify, R21) собирает сообщение и фото-альбом; кнопки `pr:<task_id>:acc|redo|disp`:
 - `acc` → `core.review_task(decision='accept', actor='principal')`;
-- `redo`/`disp` → `ctx.expect_text('principal_comment', {task_id, decision, message_id})` (хранится в
-  `doc('dialog', <executor_id>).await`, переживает перезапуск бота), следующий текст — комментарий для `review_task`.
+- `redo`/`disp` → `ctx.expect_text('principal_comment', {task_id, decision, message_id, until})` (хранится в
+  `doc('dialog', <executor_id>).await`, переживает перезапуск бота), следующий текст — комментарий для `review_task`;
+  `pr:<task_id>:cancel` — «✖️ Отмена» (`app.drop_wait`). Текст после `until` (R57) — не комментарий: ожидание снято,
+  текст уходит в `dialog.on_input`.
 
 Граница доверия (R17, R18): `@callback` и `@awaiting` роль не проверяют — это делает первая строка каждого обработчика
 (`_authorize`): человек обязан быть принципалом (`app.is_principal`; диспетчер им не считается) именно мандата этой
@@ -12,11 +14,10 @@
 `nothing_to_review` → «Агент уже принял решение: …». `HepError` ловим сами.
 """
 import logging
-from datetime import timedelta
 
 from hep import clock, core, store
-from hep.bot import app
-from hep.bot.app import awaiting, callback, command, renderer
+from hep.bot import app, dialog
+from hep.bot.app import awaiting, callback, command, renderer, wait_flow
 from hep.bot.slot_ui import one_line
 from hep.core import _task, events, views
 from hep.errors import HepError
@@ -32,14 +33,15 @@ TEXT_DISPUTED = "⚖️ Спор открыт: решит диспетчер"
 TEXT_REDO_LIMIT = "Лимит доработок исчерпан: остаётся принять или оспорить"
 TEXT_TOO_LATE = "Доработку запросить уже нельзя: срок задания прошёл"
 TEXT_NOTHING = "Заданий, ждущих приёмки, нет"
-TEXT_STALE = "Кнопка устарела"
+TEXT_STALE = app.TEXT_STALE_BUTTON
 MAX_SUMMARY_TEXT = 60
-TEXT_CANCELLED = "Отменено"
-TEXT_EXPIRED = "Время ожидания комментария вышло, текст не принят: нажмите «Доработать» или «Оспорить» заново"
+TEXT_CANCELLED = app.TEXT_CANCELLED
 TEXT_RETRY = "Не получилось отправить решение, напишите комментарий ещё раз"
-COMMENT_TTL = timedelta(minutes=10)          # R53: ожидание комментария не захватывает чужой текст дольше
 
 ACTIONS = {"acc": "accept", "redo": "redo", "disp": "dispute", "cancel": "cancel"}
+
+# R63/R63a: ожидание держат только pr: той же задачи, кроме «Принять» (окончательное решение)
+wait_flow("principal_comment", what="комментарий", cancel="pr:{task_id}:cancel", buttons={"pr": ("acc",)})
 
 
 # --- сообщение о сданном результате --------------------------------------------------------------------------------
@@ -188,36 +190,18 @@ def _failure_text(ctx, task_id: str, e: HepError) -> str:
     return e.message or TEXT_STALE
 
 
-# --- ожидание комментария (R53) --------------------------------------------------------------------------------------
+# --- ожидание комментария (R53, R57) ---------------------------------------------------------------------------------
 
 def _expect_comment(ctx, task_id: str, decision: str, message_id) -> None:
     ctx.expect_text("principal_comment", {"task_id": task_id, "decision": decision, "message_id": message_id,
-                                          "at": clock.iso(clock.now())})
-
-
-def _drop_pending(ctx) -> None:
-    """Снять ожидание комментария этого человека (чужое ожидание, например диалога, не трогаем)."""
-    with store.tx(ctx.conn):
-        data = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
-        wait = data.get("await") if data else None
-        if isinstance(wait, dict) and wait.get("kind") == "principal_comment":
-            data["await"] = None
-            store.doc_put(ctx.conn, "dialog", ctx.executor["id"], data)
-
-
-def _expired(payload: dict) -> bool:
-    try:
-        return clock.now() - clock.parse_iso(payload["at"]) > COMMENT_TTL
-    except (KeyError, TypeError, ValueError):
-        return True                           # без отметки времени ожидание считаем устаревшим
+                                          "until": app.wait_until()})
 
 
 # --- кнопки ------------------------------------------------------------------------------------------------------------
 
 @callback("pr")
 def on_press(ctx) -> None:
-    """`pr:<task_id>:acc|redo|disp`."""
-    _drop_pending(ctx)                                # любое нажатие pr: заменяет или отменяет прежнее ожидание
+    """`pr:<task_id>:acc|redo|disp|cancel`."""
     parts = ctx.ev.data.split(":")
     task_id, action = (parts[1], parts[2]) if len(parts) == 3 else ("", "")
     task, refusal = _authorize(ctx, task_id)
@@ -229,9 +213,9 @@ def on_press(ctx) -> None:
         ctx.reply(TEXT_STALE)
         return
     message_id = ctx.ev.message_id
-    if decision == "cancel":
+    if decision == "cancel":                          # R57: снимает текущее ожидание любой роли, если оно есть
         _clear(ctx, message_id)
-        ctx.reply(TEXT_CANCELLED)
+        ctx.reply(TEXT_CANCELLED if app.drop_wait(ctx) or ctx.dropped_wait else TEXT_STALE)
         return
     if decision == "accept":
         _decide(ctx, task_id, "accept", None, message_id)
@@ -246,18 +230,17 @@ def on_press(ctx) -> None:
 
 @awaiting("principal_comment")
 def on_comment(ctx, payload) -> None:
-    """Комментарий для доработки или причина спора; ожидание уже снято маршрутизатором."""
+    """Комментарий для доработки или причина спора; ожидание уже снято маршрутизатором. После `until` текст не
+    комментарий (R54, R57): он уходит в диалог как обычный ввод (например, ответ на слот). Так же — если человек уже
+    не принципал задачи (R63)."""
     payload = payload if isinstance(payload, dict) else {}
     task_id, decision, message_id = payload.get("task_id") or "", payload.get("decision"), payload.get("message_id")
     _task_row, refusal = _authorize(ctx, task_id)
-    if refusal:
-        ctx.reply(refusal)
+    if refusal or app.wait_expired(payload):          # R63: снятый принципал — как снятый диспетчер, обычный ввод
+        dialog.on_input(ctx)
         return
     if decision not in ("redo", "dispute"):
         ctx.reply(TEXT_STALE)
-        return
-    if _expired(payload):
-        ctx.reply(TEXT_EXPIRED)
         return
     _decide(ctx, task_id, decision, ctx.ev.text, message_id, payload)
 
@@ -298,8 +281,8 @@ def _decide(ctx, task_id: str, decision: str, comment, message_id, payload=None)
 
 @command("review", role="principal")
 def cmd_review(ctx) -> None:
-    """Задачи в `submitted` мандатов, где человек — принципал, с теми же кнопками (и фото)."""
-    _drop_pending(ctx)
+    """Задачи в `submitted` мандатов, где человек — принципал, с теми же кнопками (и фото). Ожидание комментария
+    сбросил маршрутизатор (любая команда, R57)."""
     with store.tx(ctx.conn):
         mine, mandates = [], {}
         rows = ctx.conn.execute("SELECT id, mandate_id FROM task WHERE state = 'submitted' "

@@ -185,11 +185,33 @@ def test_offer_text_marks(env, cfg, executor_mod):
     assert "🧪" not in base and "🔁" not in base
     with store.tx(env):
         templates.set_status(env, "hep.dev/review_merge", "0.0.1", status="draft")
+    view = core.executor_view(env, tid)                  # M1: пометки — из самого вида (is_draft, draft_to_dispatcher)
     assert "🧪 новый тип задания" in executor_mod.offer_text(env, view, cfg)
     disp = executor_mod.offer_text(env, view, cfg, for_dispatcher=True)
-    assert "🧪 Взяв задание, вы одобряете черновик" in disp
+    assert "🧪 новый тип задания" in disp and "одобряете" not in disp     # черновик не адресован диспетчеру
+    view["draft_to_dispatcher"] = True
+    disp = executor_mod.offer_text(env, view, cfg, for_dispatcher=True)
+    assert "🧪 Взяв задание, вы одобряете черновик" in disp and "новый тип" not in disp
+    assert "одобряете" not in executor_mod.offer_text(env, view, cfg)
     view["parent_task"] = "tsk_parent0001"
     assert "🔁 продолжение задания tsk_parent0001" in executor_mod.offer_text(env, view, cfg)
+
+
+def test_offer_draft_marker_for_dispatcher_follows_view(env, bot, adapter, cfg):
+    """M1 (T48): «вы одобряете черновик» — только на черновике, адресованном диспетчеру (`draft_to_dispatcher`);
+    неадресованный черновик диспетчер видит как «новый тип задания», как все."""
+    executors.register_executor(env, chat_id=9, username="disp", name="Диспетчер")
+    executors.set_skills(env, "tg9", ["dev.review"])
+    open_tid = make(env, cfg, key="open")
+    routed_tid = make(env, cfg, key="routed", route_to="@disp")
+    with store.tx(env):
+        templates.set_status(env, "hep.dev/review_merge", "0.0.1", status="draft")
+    bot.step(0)
+    offers = {d.split(":")[1]: m["text"] for m in adapter.outbox if m["chat_id"] == 9 and m["buttons"]
+              for row in m["buttons"] for _, d in row if d.startswith("take:")}
+    assert "🧪 новый тип задания" in offers[open_tid] and "одобряете" not in offers[open_tid]
+    assert "🧪 Взяв задание, вы одобряете черновик" in offers[routed_tid]
+    assert "одобряете" not in all_text(adapter, 1) and "🧪 новый тип задания" in all_text(adapter, 1)
 
 
 def test_offer_text_truncated_to_telegram_limit(env, cfg, executor_mod):

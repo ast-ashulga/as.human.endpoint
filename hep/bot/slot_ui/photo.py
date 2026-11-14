@@ -90,9 +90,14 @@ def _on_photo(ctx, task: dict, slot: dict, idx: int, state: dict, ev: InPhoto) -
         ctx.reply(TEXT_DUPLICATE)
         return "stay", None
     folder = ctx.cfg.media_dir / task["task_id"]
-    folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{digest}.jpg"
-    path.write_bytes(data)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    except OSError:                                        # диск, права: та же подсказка, что при сбое скачивания
+        log.warning("не удалось сохранить фото %s в %s", ev.file_id, path, exc_info=True)
+        ctx.reply(TEXT_DOWNLOAD_FAILED)
+        return "stay", None
     photos.append({"sha256": digest, "received_at": clock.iso(datetime.fromtimestamp(ev.date, clock.UTC)),
                    "source": ev.source, "bytes": len(data), "path": str(path)})
     if len(photos) >= hi:

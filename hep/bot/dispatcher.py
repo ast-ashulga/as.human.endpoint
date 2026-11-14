@@ -11,26 +11,26 @@
 Кнопки: `dp:<task_id>:ok|no|cx` (одобрить / отклонить / отменить ввод причины), `dr:<task_id>:executor|caller`
 (решение спора), `tv:<ref>` (посмотреть шаблон).
 
-Ожидание текста (единственное — причина отклонения, `reject_reason`) по R53/R54: живёт в базе
-(`ctx.expect_text` → `doc('dialog').await`, переживает перезапуск), у запроса есть кнопка «✖️ Отмена», в payload
-лежит `until` = `clock.now()` + 10 минут; пришёл текст позже `until` — ожидание снято, текст уходит в
-`dialog.on_input` как обычный ввод (демо-владелец одновременно диспетчер и исполнитель: ответ на слот не
-перехватывается); при неожиданной ошибке ожидание восстанавливается. Тексты — без `parse_mode`.
+Ожидание текста (единственное — причина отклонения, `reject_reason`) по R53/R54/R57: живёт в базе
+(`ctx.expect_text` → `doc('dialog').await`, переживает перезапуск), у запроса есть кнопка «✖️ Отмена»
+(`app.drop_wait`), в payload лежат `until` (`app.wait_until()`) и `message_id` карточки; пришёл текст позже `until`
+или человек уже не диспетчер — ожидание снято, текст уходит в `dialog.on_input` как обычный ввод (демо-владелец
+одновременно диспетчер и исполнитель: ответ на слот не перехватывается); при неожиданной ошибке ожидание
+восстанавливается. После отклонения кнопки карточки `task.pending` убираются. Тексты — без `parse_mode`.
 """
 import functools
 import logging
 import re
-from datetime import timedelta
 
-from hep import clock, core, store
-from hep.bot import dialog
-from hep.bot.app import TEXT_FORBIDDEN, TEXT_STALE_BUTTON, awaiting, callback, command, command_args, renderer
+from hep import clock, core
+from hep.bot import app, dialog
+from hep.bot.app import (TEXT_FORBIDDEN, TEXT_STALE_BUTTON, awaiting, callback, command, command_args, renderer,
+                         wait_flow)
 from hep.core import dispatch
 from hep.errors import HepError
 
 log = logging.getLogger("hep.bot")
 
-WAIT_TTL = timedelta(minutes=10)          # сколько живёт ожидание причины отклонения
 MAX_LIST = 10                             # сколько карточек шлёт /pending
 BRIEF_LIMIT = 1500
 RESULT_LIMIT = 600
@@ -42,7 +42,7 @@ TEXT_DISPUTE_STALE = "Спор уже решён или задание недо�
 TEXT_APPROVED = "Одобрено, задание разослано"
 TEXT_ASK_REASON = "Напишите причину одним сообщением"
 TEXT_REJECTED = "Задание отклонено, деньги вернулись заказчику"
-TEXT_CANCELLED = "Отменено"
+TEXT_CANCELLED = app.TEXT_CANCELLED
 TEXT_NO_PENDING = "Нет задач, ждущих одобрения"
 TEXT_NO_DRAFTS = "Черновиков нет"
 TEXT_NO_TASKS = "Открытых задач нет"
@@ -56,6 +56,9 @@ USAGE = {
     "resolve": "Использование: /resolve <task_id> executor|caller [заметка…]",
 }
 WINNERS = {"executor": "исполнителя", "caller": "заказчика"}
+
+# R63/R63a: ожидание держат только dp: той же задачи, кроме «Одобрить» (окончательное решение)
+wait_flow("reject_reason", what="причину отклонения", cancel="dp:{task_id}:cx", buttons={"dp": ("ok",)})
 
 
 # --- общее ------------------------------------------------------------------------------------------
@@ -191,10 +194,9 @@ def on_pending_button(ctx) -> None:
         _approve(ctx, task_id)
     elif action == "no":
         _ask_reason(ctx, task_id)
-    else:
-        _drop_wait(ctx, task_id)
+    else:                                     # R57: «Отмена» снимает текущее ожидание любой роли, если оно есть
         _clear(ctx)
-        ctx.reply(TEXT_CANCELLED)
+        ctx.reply(TEXT_CANCELLED if app.drop_wait(ctx) or ctx.dropped_wait else TEXT_STALE_BUTTON)
 
 
 def _approve(ctx, task_id: str) -> None:
@@ -216,37 +218,27 @@ def _ask_reason(ctx, task_id: str) -> None:
         _clear(ctx)
         ctx.reply(TEXT_TASK_DONE)
         return
-    ctx.expect_text("reject_reason", {"task_id": task_id, "until": clock.iso(clock.now() + WAIT_TTL)})
+    ctx.expect_text("reject_reason", {"task_id": task_id, "until": app.wait_until(),
+                                      "message_id": getattr(ctx.ev, "message_id", 0) or 0})
     ctx.reply(TEXT_ASK_REASON, [[("✖️ Отмена", f"dp:{task_id}:cx")]])
 
 
-def _drop_wait(ctx, task_id: str) -> None:
-    """Снять ожидание причины, если оно именно по этой задаче."""
-    with store.tx(ctx.conn):
-        data = store.doc_get(ctx.conn, "dialog", _pid(ctx))
-        wait = data.get("await") if data else None
-        if isinstance(wait, dict) and wait.get("kind") == "reject_reason" \
-                and (wait.get("payload") or {}).get("task_id") == task_id:
-            data["await"] = None
-            store.doc_put(ctx.conn, "dialog", _pid(ctx), data)
-
-
-def _wait_alive(payload) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("task_id"), str):
-        return False
-    try:
-        return clock.now() <= clock.parse_iso(payload["until"])
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return False
+def _clear_card(ctx, payload: dict) -> None:
+    """Убрать кнопки карточки `task.pending`, с которой начался ввод причины (если её сообщение известно)."""
+    message_id = payload.get("message_id")
+    if message_id:
+        try:
+            ctx.adapter.clear_buttons(ctx.ev.chat_id, message_id)
+        except Exception:                     # удобство, не повод терять результат отклонения
+            log.warning("не удалось убрать кнопки карточки %s", message_id, exc_info=True)
 
 
 @awaiting("reject_reason")
 def on_reject_reason(ctx, payload) -> None:
-    """Причина отклонения одним сообщением → `dispatch.reject_pending`."""
-    if not _guard(ctx):
-        return
-    if not _wait_alive(payload):
-        dialog.on_input(ctx)                      # ожидание протухло (R54): текст не наш, обычный ввод
+    """Причина отклонения одним сообщением → `dispatch.reject_pending`. Просроченное ожидание или человек, уже не
+    диспетчер (R57), — текст не причина: обычный ввод (`dialog.on_input`), `dispatch` не вызывается."""
+    if not ctx.is_dispatcher or app.wait_expired(payload) or not isinstance(payload.get("task_id"), str):
+        dialog.on_input(ctx)
         return
     try:
         dispatch.reject_pending(ctx.conn, task_id=payload["task_id"], dispatcher_id=_pid(ctx),
@@ -254,11 +246,14 @@ def on_reject_reason(ctx, payload) -> None:
     except HepError as e:
         if e.code == "bad_input":
             ctx.expect_text("reject_reason", payload)       # ждём нормальную причину
+        elif e.code in ("task_unavailable", "task_not_found"):
+            _clear_card(ctx, payload)                       # задача уже не ждёт одобрения: кнопки не нужны
         _fail(ctx, e)
         return
     except Exception:
         ctx.expect_text("reject_reason", payload)           # ожидание не теряем, ошибку покажет маршрутизатор
         raise
+    _clear_card(ctx, payload)
     ctx.reply(TEXT_REJECTED)
 
 

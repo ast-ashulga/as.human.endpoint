@@ -4,7 +4,7 @@ title: Финальная волна — ядро: адресат-диспетч
 wave: 2
 stage: 2
 lane: core
-status: in_progress
+status: done
 model: opus
 advisor: true
 owner: opus-impl
