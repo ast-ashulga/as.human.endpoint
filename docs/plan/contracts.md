@@ -757,4 +757,4 @@ TOOLS: list[Tool]                     # __init__.py собирает из human,
 
 ### Консоль — `hep/cli/`
 
-`python -m hep.cli <команда>`. `__main__.py` собирает подкоманды из модулей `hep/cli/commands/*.py`, у каждого `register(subparsers)`; обработчик печатает JSON (`ensure_ascii=False, indent=2`) или короткую таблицу, `HepError` → JSON ошибки в stderr и код выхода 1. `agent_id` консоли — `cfg.agent_id or 'cli'`. Команд диспетчера нет и не будет.
+`python -m hep.cli <команда>`. `__main__.py` собирает подкоманды из модулей `hep/cli/commands/*.py`, у каждого `register(subparsers)`; обработчик печатает JSON (`ensure_ascii=False, indent=2`) или короткую таблицу, `HepError` → JSON ошибки в stderr и код выхода 1. `agent_id` консоли — `cfg.agent_id or 'console'` (R51). Команд диспетчера нет и не будет.
