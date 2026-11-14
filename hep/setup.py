@@ -50,9 +50,9 @@ def init(conn, cfg) -> dict:
 
 
 def seed_walks(conn, cfg, route=None) -> list[dict]:
-    """Три демо-прогулки через core.human (идемпотентно по ключам seed-walk-*). Агент — cfg.agent_id или 'cli'."""
+    """Три демо-прогулки через core.human (идемпотентно по ключам seed-walk-*). Агент — cfg.agent_id или 'console' (R51)."""
     from hep.core import human                      # локально: hep.core не должен тянуть setup при импорте
-    agent_id = cfg.agent_id or "cli"
+    agent_id = cfg.agent_id or "console"
     return [
         human(conn, agent_id=agent_id, template=WALK_TEMPLATE,
               input={"place": dict(item["place"]), "focus": item["focus"]}, route_to=route,

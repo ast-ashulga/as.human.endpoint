@@ -6,7 +6,7 @@ from hep.core import cancel_task, review_task
 
 def _review(args):
     cfg = load_config()
-    agent_id = cfg.agent_id or "cli"
+    agent_id = cfg.agent_id or "console"
     comment = " ".join(args.comment) or None
     conn = store.connect(cfg.db_path)
     try:
@@ -20,7 +20,7 @@ def _cancel(args):
     cfg = load_config()
     conn = store.connect(cfg.db_path)
     try:
-        return cancel_task(conn, agent_id=cfg.agent_id or "cli", task_id=args.task_id,
+        return cancel_task(conn, agent_id=cfg.agent_id or "console", task_id=args.task_id,
                            reason=" ".join(args.reason))
     finally:
         conn.close()

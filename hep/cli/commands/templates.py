@@ -5,7 +5,7 @@ from hep.core import find_templates, get_template
 
 
 def _agent(cfg) -> str:
-    return cfg.agent_id or "cli"
+    return cfg.agent_id or "console"
 
 
 def _templates(args):

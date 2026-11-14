@@ -20,7 +20,7 @@ def _mandate(args):
     cfg = load_config()
     conn = store.connect(cfg.db_path)
     try:
-        return get_mandate(conn, agent_id=cfg.agent_id or "cli", mandate_id=args.mandate_id)
+        return get_mandate(conn, agent_id=cfg.agent_id or "console", mandate_id=args.mandate_id)
     finally:
         conn.close()
 

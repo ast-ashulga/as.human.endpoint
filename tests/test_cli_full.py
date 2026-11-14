@@ -120,6 +120,30 @@ def test_cancel_task_then_review_is_error(tmp_path):
     assert "error" in err
 
 
+def test_console_agent_sees_human_task_for_review_and_cancel(tmp_path):
+    """R51: human, review и cancel идут от одного агента `console`, поэтому задача видна всем трём."""
+    d = _data_dir(tmp_path)
+    task_id = _ok(_run(d, "human", REVIEW_MERGE, PAYLOAD, "--key", "r51-same-agent"))["task_id"]
+    # задача ещё не сдана: review отвечает nothing_to_review, а не task_not_found / agent_mismatch
+    assert _err(_run(d, "review", task_id, "accept"))["error"] == "nothing_to_review"
+    assert _ok(_run(d, "cancel", task_id, "проверка"))["state"] == "cancelled"
+
+
+def test_review_accept_of_submitted_task_from_console(tmp_path):
+    from hep.cli.commands.human import CONSOLE_AGENT
+    from tests.helpers import init_db, make_task
+
+    cfg, conn = init_db(tmp_path)
+    try:
+        task = make_task(conn, template_ref=REVIEW_MERGE, state="submitted", executor_id="tg1", cfg=cfg)
+    finally:
+        conn.close()
+    assert CONSOLE_AGENT == "console"
+    d = Path(cfg.data_dir)
+    out = _ok(_run(d, "review", task["id"], "accept"))
+    assert out["state"] == "settled"
+
+
 def test_wallet_mandate_audit(tmp_path):
     d = _data_dir(tmp_path)
 
