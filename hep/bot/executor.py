@@ -16,6 +16,7 @@
 (`forbidden` для чужого). Чужое, закрытое и сданное задание → «Задание уже недоступно».
 """
 import logging
+from datetime import timedelta
 
 from hep import clock, core, haatpay, store
 from hep.bot import dialog
@@ -50,6 +51,11 @@ TEXT_ABORT_NONE = "Сейчас у вас нет задания в работе.
 TEXT_ABORT_WHICH = "От какого задания отказываетесь?"
 TEXT_ABORT_WHY = "Почему отказываетесь?"
 TEXT_ABORT_OTHER = "Напишите причину одним сообщением"
+TEXT_ABORT_CANCEL = "✖️ Отмена"
+TEXT_ABORT_CANCELLED = "Отменено"
+TEXT_FINISH_CURRENT = "Сначала завершите текущее задание или откажитесь: /my"
+ABORT_WAIT_TTL = timedelta(minutes=10)       # R54: ожидание причины «Другое» не вечное
+ABORT_CANCEL = "x"
 TEXT_STALE = "Это уже неактуально"
 TEXT_NO_PENALTY = "Штрафа нет"
 ABORT_REASONS = ("Не успеваю", "Не могу попасть на место", "Задание непонятно", "Другое")
@@ -183,6 +189,7 @@ def on_hide(ctx) -> None:
 @command("start")
 def cmd_start(ctx) -> None:
     """Приветствие и доступные задания (каждое — предложением с кнопками)."""
+    _drop_abort_wait(ctx)
     ctx.reply(TEXT_WELCOME)
     offers = core.available_tasks(ctx.conn, ctx.executor["id"], ctx.cfg)
     if not offers:
@@ -265,7 +272,11 @@ def on_my(ctx) -> None:
         ctx.reply(TEXT_UNAVAILABLE)
         return
     dlg = store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}
-    if dlg.get("task_id") != task_id and view.get("redo_comment"):
+    other = dlg.get("task_id")
+    if other and other != task_id and _mine(ctx, other) is not None:     # R54: диалог другой взятой задачи не трогаем
+        ctx.reply(TEXT_FINISH_CURRENT)
+        return
+    if other != task_id and view.get("redo_comment"):
         dialog.start_redo(ctx, task_id, view["redo_comment"])
     else:
         dialog.resume(ctx)
@@ -334,6 +345,11 @@ def on_abort(ctx) -> None:
 def on_abort_reason(ctx) -> None:
     """`abr:<id>:<0..3>` — причина кнопкой. «Другое» ждёт следующий текст (`abort_other`)."""
     parts = _parts(ctx, 3)
+    if parts is not None and parts[2] == ABORT_CANCEL:
+        _clear(ctx)
+        _drop_abort_wait(ctx)
+        ctx.reply(TEXT_ABORT_CANCELLED)
+        return
     if parts is None or not parts[2].isdecimal() or int(parts[2]) >= len(ABORT_REASONS):
         ctx.reply(TEXT_STALE)
         return
@@ -343,10 +359,25 @@ def on_abort_reason(ctx) -> None:
         if _mine(ctx, task_id) is None:
             ctx.reply(TEXT_UNAVAILABLE)
             return
-        ctx.expect_text("abort_other", {"task_id": task_id})
-        ctx.reply(TEXT_ABORT_OTHER)
+        _ask_other(ctx, task_id)
         return
+    _drop_abort_wait(ctx)
     _abort(ctx, task_id, ABORT_REASONS[n])
+
+
+def _ask_other(ctx, task_id: str) -> None:
+    """Ждём причину текстом: до `until` (R54), с кнопкой «✖️ Отмена»."""
+    until = clock.iso(clock.now() + ABORT_WAIT_TTL)
+    ctx.expect_text("abort_other", {"task_id": task_id, "until": until})
+    ctx.reply(TEXT_ABORT_OTHER, [[(TEXT_ABORT_CANCEL, f"abr:{task_id}:{ABORT_CANCEL}")]])
+
+
+def _wait_expired(payload) -> bool:
+    until = (payload or {}).get("until")
+    try:
+        return clock.now() >= clock.parse_iso(until)
+    except (AttributeError, TypeError, ValueError):
+        return True                                   # нет срока или он кривой — ожидание считаем устаревшим
 
 
 @awaiting("abort_other")
@@ -356,9 +387,11 @@ def on_abort_other(ctx, payload) -> None:
     if not isinstance(task_id, str) or not task_id:
         ctx.reply(TEXT_STALE)
         return
+    if _wait_expired(payload):                        # R54: человек ушёл в диалог — это ответ на слот, не причина
+        dialog.on_input(ctx)
+        return
     if not reason:
-        ctx.expect_text("abort_other", {"task_id": task_id})
-        ctx.reply(TEXT_ABORT_OTHER)
+        _ask_other(ctx, task_id)
         return
     _abort(ctx, task_id, reason[:MAX_REASON])
 

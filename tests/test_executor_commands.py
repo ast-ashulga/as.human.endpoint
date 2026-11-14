@@ -6,6 +6,8 @@
 
 import pytest
 
+from datetime import timedelta
+
 from hep import clock, core, haatpay, store
 from hep.core import _task, executors
 from tests.helpers import BotHarness, hep_env, init_db, make_task
@@ -314,7 +316,7 @@ def test_abort_task_already_gone(env):
 def test_abr_bad_data_is_stale(env):
     cfg, conn, bot = env
     tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
-    for data in (f"abr:{tid}:9", f"abr:{tid}:x", f"abr:{tid}", "abr", f"abr:{tid}:1:2"):
+    for data in (f"abr:{tid}:9", f"abr:{tid}:y", f"abr:{tid}", "abr", f"abr:{tid}:1:2"):
         bot.press(2, data)
         assert bot.last_text(2) == "Это уже неактуально", data
     assert load(conn, tid)["state"] == "accepted"
@@ -389,3 +391,83 @@ def test_help_lists_commands(env):
     assert "HaaT" in text and "ИИ-агент" in text and "не деньги" in text
     for cmd in ("/tasks", "/my", "/wallet", "/abort", "/help"):
         assert cmd in text
+
+
+# ---------------------------------------------------------------------------------------------- R54: ожидание причины
+
+def start_review_dialog(conn, cfg, bot, chat=2):
+    executors.set_skills(conn, f"tg{chat}", ["dev.review"])
+    tid = mk(conn, cfg, "offered", ref=REVIEW)["id"]
+    bot.press(chat, f"take:{tid}")
+    return tid
+
+
+def test_abort_other_has_cancel_button_that_clears_wait(env):
+    cfg, conn, bot = env
+    tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    bot.press(2, f"abr:{tid}:3")
+    assert bot.last_text(2) == "Напишите причину одним сообщением"
+    assert bot.adapter.buttons(2) == [("✖️ Отмена", f"abr:{tid}:x")]
+    assert dialog_doc(conn, "tg2")["await"]["payload"]["task_id"] == tid
+    bot.press(2, f"abr:{tid}:x", message_id=31)
+    assert bot.last_text(2) == "Отменено" and (2, 31) in bot.adapter.cleared
+    assert dialog_doc(conn, "tg2").get("await") is None
+    bot.send_text(2, "это не причина")
+    assert load(conn, tid)["state"] == "accepted" and load(conn, tid)["aborts"] == []
+
+
+def test_abort_other_wait_expires_and_text_goes_to_dialog(env):
+    cfg, conn, bot = env
+    tid = start_review_dialog(conn, cfg, bot)
+    bot.press(2, f"abort:{tid}")
+    bot.press(2, f"abr:{tid}:3")
+    clock.advance(timedelta(minutes=11))
+    bot.adapter.outbox.clear()
+    bot.send_text(2, "ответ на слот")
+    assert load(conn, tid)["state"] == "accepted" and load(conn, tid)["aborts"] == []
+    assert not any("Штрафа нет" in t for t in bot.texts(2))
+    assert bot.texts(2)                                              # ответил диалог (подсказка слота)
+    assert dialog_doc(conn, "tg2")["task_id"] == tid and dialog_doc(conn, "tg2").get("await") is None
+
+
+def test_abort_other_wait_before_ttl_survives_restart(env):
+    cfg, conn, bot = env
+    tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    bot.press(2, f"abr:{tid}:3")
+    clock.advance(timedelta(minutes=9))
+    restarted = BotHarness(cfg)                                      # новый Bot на той же базе
+    try:
+        restarted.send_text(2, "сломалась машина")
+        assert load(conn, tid)["state"] == "offered"
+        assert [a["reason"] for a in load(conn, tid)["aborts"]] == ["сломалась машина"]
+    finally:
+        restarted.close()
+
+
+def test_abr_button_reason_drops_pending_wait_and_start_drops_wait(env):
+    cfg, conn, bot = env
+    tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    bot.press(2, f"abr:{tid}:3")
+    bot.send_text(2, "/start")
+    assert dialog_doc(conn, "tg2").get("await") is None
+    bot.press(2, f"abr:{tid}:3")
+    bot.press(2, f"abr:{tid}:0")                                     # причина кнопкой при висящем ожидании
+    assert load(conn, tid)["state"] == "offered"
+    assert dialog_doc(conn, "tg2").get("await") is None
+
+
+def test_my_other_task_while_dialog_active_is_refused(env):
+    cfg, conn, bot = env
+    a = start_review_dialog(conn, cfg, bot)
+    b = mk(conn, cfg, "accepted", ref=REVIEW, executor_id="tg2", ever_submitted=1, redo_count=1,
+           extra={"last_comment": "доработайте"})["id"]
+    before = dialog_doc(conn, "tg2")
+    assert before["task_id"] == a
+    bot.adapter.outbox.clear()
+    bot.press(2, f"my:{b}")
+    assert bot.texts(2) == ["Сначала завершите текущее задание или откажитесь: /my"]
+    assert dialog_doc(conn, "tg2") == before
+    bot.adapter.outbox.clear()
+    bot.press(2, f"my:{a}")                                          # своя текущая — повтор вопроса
+    assert "Ваше решение по MR?" in bot.last_text(2)
+    assert dialog_doc(conn, "tg2")["task_id"] == a
