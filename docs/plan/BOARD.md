@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ███████████████░░░░░ 51/68 (75%)
+**Всего:** ███████████████░░░░░ 52/68 (76%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,7 +12,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `███████████████████░ 36/38 (95%)` |
+| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `███████████████████░ 37/38 (97%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
@@ -24,7 +24,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T56 | [Финальное ревью — бот: /block правит карточки, принципал после возврата, деньги по спору, мелочи](tasks/T56-bot-final-review.md) | opus + advisor | T39 | opus-impl |
+| 🟨 | T72 | [Финальное ревью — документы: R87–R90](tasks/T72-docs-final-review.md) | sonnet | T39, T56 | sonnet-impl |
 
 ## 🟪 На ревью (0)
 
@@ -100,9 +100,9 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T53 | [После прогона — команды исполнителя: /tasks, /my, /wallet, адресное предложение](tasks/T53-executor-commands.md) | sonnet | T36, T49 | sonnet-impl |
 | ✅ | T54 | [После прогона — карточки принципала и диспетчера: правка устаревших, спор, черновик, доработка одним сообщением](tasks/T54-cards-dispute-drafts.md) | opus + advisor | T36, T37, T49 | opus-impl |
 | ✅ | T55 | [После прогона — бот: полировка счётчика фото, «Оставить как было», правки карточек](tasks/T55-bot-polish.md) | sonnet | T52, T54, T38 | sonnet-impl |
-| 🟨 | T56 | [Финальное ревью — бот: /block правит карточки, принципал после возврата, деньги по спору, мелочи](tasks/T56-bot-final-review.md) | opus + advisor | T39 | opus-impl |
+| ✅ | T56 | [Финальное ревью — бот: /block правит карточки, принципал после возврата, деньги по спору, мелочи](tasks/T56-bot-final-review.md) | opus + advisor | T39 | opus-impl |
 | ✅ | T71 | [После прогона — документы: решения R68–R85, тексты бота, contracts](tasks/T71-docs-smoke-fixes.md) | sonnet | T29, T36, T37, T49, T52, T53, T54 | sonnet-impl |
-| ⬜ | T72 | [Финальное ревью — документы: R87–R90](tasks/T72-docs-final-review.md) | sonnet | T39, T56 | — |
+| 🟨 | T72 | [Финальное ревью — документы: R87–R90](tasks/T72-docs-final-review.md) | sonnet | T39, T56 | sonnet-impl |
 
 ### Волна 3 — приёмочные тесты и живой прогон (этапы 2–6)
 
@@ -476,7 +476,7 @@ flowchart LR
   style T53 fill:#c8f7c5
   style T54 fill:#c8f7c5
   style T55 fill:#c8f7c5
-  style T56 fill:#fff3b0
+  style T56 fill:#c8f7c5
   style T60 fill:#eeeeee
   style T61 fill:#eeeeee
   style T62 fill:#eeeeee
@@ -487,7 +487,7 @@ flowchart LR
   style T67 fill:#eeeeee
   style T70 fill:#eeeeee
   style T71 fill:#c8f7c5
-  style T72 fill:#eeeeee
+  style T72 fill:#fff3b0
   style T80 fill:#eeeeee
   style T81 fill:#eeeeee
   style T82 fill:#eeeeee

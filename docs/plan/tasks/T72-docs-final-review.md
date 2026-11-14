@@ -4,10 +4,10 @@ title: Финальное ревью — документы: R87–R90
 wave: 2
 stage: 5
 lane: docs
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T39, T56]
 files: [docs/protocol.md, docs/agent-interface.md, docs/telegram-bot.md, docs/plan/contracts.md, docs/plan/rulings.md]
 verify: python3 docs/plan/board.py --check

@@ -4,7 +4,7 @@ title: Финальное ревью — бот: /block правит карто�
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: done
 model: opus
 advisor: true
 owner: opus-impl
