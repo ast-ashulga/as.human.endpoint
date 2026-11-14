@@ -20,18 +20,17 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 —
 
-## 🟨 В работе (1)
+## 🟨 В работе (0)
 
-| | id | Задача | Модель | Зависит от | Исполнитель |
-| --- | --- | --- | --- | --- | --- |
-| 🟨 | T48 | [Финальная волна — бот: единые ожидания текста, проверки состояния при доставке](tasks/T48-fix-bot.md) | opus + advisor | T43, T44, T45, T46, T40, T42 | opus-impl |
+—
 
-## 🟪 На ревью (2)
+## 🟪 На ревью (3)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
 | 🟪 | T27 | [Финальная волна — ядро: адресат-диспетчер, hide, work_by, порядок проверок, история](tasks/T27-fix-core.md) | opus + advisor | T21, T22, T23, T24, T26 | opus-impl |
 | 🟪 | T29 | [Финальная волна — документы: расхождения с кодом, перенос решений R22–R61](tasks/T29-docs-wave2.md) | sonnet | T46 | sonnet-impl |
+| 🟪 | T48 | [Финальная волна — бот: единые ожидания текста, проверки состояния при доставке](tasks/T48-fix-bot.md) | opus + advisor | T43, T44, T45, T46, T40, T42 | opus-impl |
 
 ## 🟥 Заблокированы (0)
 
@@ -89,7 +88,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | sonnet-impl |
 | ✅ | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | sonnet-impl |
 | ✅ | T47 | [Бот — UX диалога (подписи в сводке, номер шага без знаменателя)](tasks/T47-dialog-ux.md) | haiku | T11, T13 | haiku-impl |
-| 🟨 | T48 | [Финальная волна — бот: единые ожидания текста, проверки состояния при доставке](tasks/T48-fix-bot.md) | opus + advisor | T43, T44, T45, T46, T40, T42 | opus-impl |
+| 🟪 | T48 | [Финальная волна — бот: единые ожидания текста, проверки состояния при доставке](tasks/T48-fix-bot.md) | opus + advisor | T43, T44, T45, T46, T40, T42 | opus-impl |
 | ✅ | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
 | ✅ | T51 | [Консоль — seed-walks, просмотр, review, cancel, wallet, mandate, audit](tasks/T51-cli-full.md) | haiku | T07, T20, T26, T32 | haiku-impl |
 
@@ -378,7 +377,7 @@ flowchart LR
   style T45 fill:#c8f7c5
   style T46 fill:#c8f7c5
   style T47 fill:#c8f7c5
-  style T48 fill:#fff3b0
+  style T48 fill:#e6d4ff
   style T50 fill:#c8f7c5
   style T51 fill:#c8f7c5
   style T60 fill:#eeeeee
