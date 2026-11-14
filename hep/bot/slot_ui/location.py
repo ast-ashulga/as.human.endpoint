@@ -2,12 +2,15 @@
 
 Радиус, `strict` и lenient решает `slots.check_value`; lenient берётся из снимка задачи `task['lenient']`
 (R25), а не из конфига. Своих inline-кнопок нет, `BUTTON_PREFIX` не нужен."""
+import logging
 from datetime import datetime
 
 from hep import clock, slots
 from hep.bot import slot_ui
 from hep.bot.adapter import InLocation
 from hep.slots import SlotError
+
+log = logging.getLogger("hep.bot")
 
 TYPE = "location"
 LIVE_HINT = "Нужна живая трансляция: 📎 → Геопозиция → „Транслировать геопозицию“"
@@ -35,8 +38,12 @@ def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
 
 
 def on_keep(ctx, slot: dict, value) -> None:
-    """Прежняя геопозиция оставлена (R75): убрать кнопку «📍 Отправить геопозицию»."""
-    ctx.adapter.remove_keyboard(ctx.ev.chat_id, TEXT_KEPT)
+    """Прежняя геопозиция оставлена (R75): убрать кнопку «📍 Отправить геопозицию». Сбой — только в лог: ответ уже
+    принят, движок сохранит его и пойдёт дальше (R68: ничего не теряется)."""
+    try:
+        ctx.adapter.remove_keyboard(ctx.ev.chat_id, TEXT_KEPT)
+    except Exception:
+        log.warning("не удалось убрать кнопку геопозиции после «Оставить как было»", exc_info=True)
 
 
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]:

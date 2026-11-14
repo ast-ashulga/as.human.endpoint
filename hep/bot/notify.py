@@ -23,8 +23,10 @@
 её `message_id` и текст запоминаются (`remember_card`; текст нужен для правки — Telegram меняет текст целиком).
 После успешной отправки (или пустого рендера) и до `mark_delivered` карточки задачи **в чате получателя** правятся
 по виду события (`_card_update`): к тексту дописывается строка исхода, кнопки убираются, карточка забывается
-(карточка «📥 Сдано» после `task.disputed` остаётся до решения спора). Сбой правки (сообщение удалено, слишком
-старое, что угодно) — WARNING, карточка забыта, доставка идёт дальше. `template.created` разбирается в конце шага
+(карточка «📥 Сдано» после `task.disputed` остаётся до решения спора). Сетевой сбой правки (`TelegramNetworkError`) —
+WARNING, карточка остаётся в реестре, следующее событие задачи попробует снова; любой другой сбой (сообщение удалено,
+слишком старое) — WARNING, карточка забыта, доставка идёт дальше. Сбой альбома фото после отправленной карточки —
+WARNING, доставка засчитывается, карточка не повторяется. `template.created` разбирается в конце шага
 и не шлётся, если в этом же шаге получателю доставлена карточка `task.pending` той же версии шаблона (R82).
 """
 import logging
@@ -277,7 +279,9 @@ def _with_outcome(base: str, lines: list[str]) -> str:
 def close_card(conn, adapter, task_id: str, card: dict, line: str | None, keep: bool = False) -> None:
     """Дописать к карточке строку исхода и убрать кнопки, затем забыть её (`keep` — оставить с новым текстом, чтобы
     дописать следующий исход). Текста в реестре нет (карточку запомнили без него) или `line` пуст — только убрать
-    кнопки. Любой сбой — WARNING, карточка забыта: правка — удобство, она не должна ронять доставку или решение."""
+    кнопки. Сетевой сбой (`TelegramNetworkError`) — WARNING, карточка остаётся в реестре без изменений (строка исхода
+    не записана): следующее событие задачи попробует снова. Любой другой сбой — WARNING, карточка забыта: правка —
+    удобство, она не должна ронять доставку или решение."""
     chat_id, message_id, base = card["chat_id"], card["message_id"], card.get("text")
     lines = list(card.get("lines") or [])
     try:
@@ -287,7 +291,11 @@ def close_card(conn, adapter, task_id: str, card: dict, line: str | None, keep: 
         elif line not in lines:
             lines.append(line)
             adapter.edit_text(chat_id, message_id, _with_outcome(base, lines), None)
-    except Exception as e:                    # сообщение удалено, слишком старое, сеть — не повод терять доставку
+    except TelegramNetworkError as e:         # сеть: карточка цела, следующее событие задачи попробует снова (R76)
+        log.warning("карточка %s в чате %s (задача %s): сеть недоступна, правка отложена: %s", message_id, chat_id,
+                    task_id, type(e).__name__)
+        return
+    except Exception as e:                    # сообщение удалено, слишком старое — не повод терять доставку
         log.warning("карточка %s в чате %s (задача %s) не поправлена: %s", message_id, chat_id, task_id,
                     type(e).__name__)
         keep = False
@@ -463,6 +471,16 @@ def _same_cycle_draft(row, shown: set) -> bool:
     return row["kind"] == "template.created" and isinstance(ref, str) and (row["recipient"], ref) in shown
 
 
+def _send_photos(bot, chat_id: int, photos, what: str) -> None:
+    """Альбом следом за карточкой. Карточка уже отправлена и запомнена, поэтому сбой альбома не должен повторять её
+    при следующем шаге: лог и дальше (доставка засчитывается)."""
+    try:
+        bot.adapter.send_photos(chat_id, photos)
+    except Exception as e:
+        log.warning("%s: альбом после карточки не отправлен (%s: %s), карточка не повторяется", what, type(e).__name__,
+                    _scrub(bot, str(e)))
+
+
 def deliver_pending(bot) -> int:
     """store.pending_deliveries → renderer → adapter → правка карточек → mark_delivered. Возвращает число доставленных
     сообщений-событий (пропущенные и неудавшиеся не считаются). `template.created` — в конце шага (R82)."""
@@ -497,7 +515,7 @@ def deliver_pending(bot) -> int:
                 if card and row.get("task_id"):
                     remember_card(bot.conn, row["task_id"], chat_id, card[0], card[1], message_id, _clip(text))
                 if photos:
-                    bot.adapter.send_photos(chat_id, photos)
+                    _send_photos(bot, chat_id, photos, what)
         except Exception as e:
             if _on_error(bot, row, what, e):
                 break          # сеть / лимит / сервер: повторим на следующем шаге, остальные не пробуем

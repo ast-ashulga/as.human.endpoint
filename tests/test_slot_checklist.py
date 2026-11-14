@@ -321,13 +321,13 @@ def test_e2e_redo_keep_all_items(handlers, bot, adapter, env, cfg):
     handlers.start_redo(ctx, tid, "Перепроверьте")
     assert "Было: 2/3 ✅ · ❌" in adapter.last(CHAT_E2E)["text"]
     _tap(bot, adapter, f"ck:{tid}:0:0:n")                              # ответил на пункт — набор уже новый
-    _tap(bot, adapter, f"kp:{tid}:0")
+    _tap(bot, adapter, f"kp:{tid}:0:{store.doc_get(env, 'dialog', EX)['pass']}")
     assert adapter.last(CHAT_E2E)["text"] == STALE
     assert store.doc_get(env, "dialog", EX)["scratch"]["steps"]["answers"] == [{"item": example["steps"][0],
                                                                                "ok": False}]
 
     handlers.start_redo(ctx, tid, "Перепроверьте")                      # заново: кнопка снова работает
-    _tap(bot, adapter, f"kp:{tid}:0")
+    _tap(bot, adapter, f"kp:{tid}:0:{store.doc_get(env, 'dialog', EX)['pass']}")
     dlg = store.doc_get(env, "dialog", EX)
     assert dlg["index"] == 1 and [a["ok"] for a in dlg["answers"]["steps"]] == [True, False, True]
     assert "Общий вердикт по фиче?" in adapter.last(CHAT_E2E)["text"]

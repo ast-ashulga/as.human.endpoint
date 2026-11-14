@@ -492,3 +492,78 @@ def test_card_outcome_survives_text_limit(w):
     w.emit("task.cancelled", task, {}, recipients=[f"tg{EX}"])
     edited = next(m for m in w.h.adapter.outbox if m["message_id"] == mid)["text"]
     assert len(edited) <= app.MAX_TEXT and edited.endswith("…\n\n⛔ Отменено")
+
+
+# --- T55: сетевой сбой правки карточки; сбой альбома после карточки спора -------------------------------------------
+
+def _offer_card(w):
+    from hep.bot import app
+    task = w.task(state="offered", executor_id=None)
+    w.emit("task.offered", task, recipients=[f"tg{EX}"])
+    offer = w.h.adapter.outbox[-1]
+    assert [c["kind"] for c in app.cards_of(w.conn, task["id"])] == ["offer"]
+    return task, offer
+
+
+def test_network_error_on_card_edit_keeps_card_for_next_event(w, monkeypatch):
+    from hep.bot import app
+    from hep.bot.telegram import TelegramNetworkError
+    task, offer = _offer_card(w)
+    original = offer["text"]
+    real_edit = w.h.adapter.edit_text
+
+    def down(*args, **kwargs):
+        raise TelegramNetworkError("сеть недоступна")
+
+    monkeypatch.setattr(w.h.adapter, "edit_text", down)
+    w.emit("task.cancelled", task, {}, recipients=[f"tg{EX}"])
+    assert offer["text"] == original                                        # правка не прошла...
+    assert [c["kind"] for c in app.cards_of(w.conn, task["id"])] == ["offer"]   # ...карточку не забыли
+    monkeypatch.setattr(w.h.adapter, "edit_text", real_edit)
+    w.emit("task.expired", task, {}, recipients=[f"tg{EX}"])               # следующее событие пробует снова
+    assert offer["text"] == f"{original}\n\n⏰ Срок вышел" and offer["buttons"] is None
+    assert app.cards_of(w.conn, task["id"]) == []
+
+
+def test_network_error_on_clear_buttons_keeps_card(w, monkeypatch):
+    from hep.bot import app, notify
+    from hep.bot.telegram import TelegramNetworkError
+    task, offer = _offer_card(w)
+
+    def down(*args, **kwargs):
+        raise TelegramNetworkError("сеть недоступна")
+
+    monkeypatch.setattr(w.h.adapter, "clear_buttons", down)
+    [card] = app.cards_of(w.conn, task["id"])
+    notify.close_card(w.conn, w.h.adapter, task["id"], card, None)
+    assert [c["kind"] for c in app.cards_of(w.conn, task["id"])] == ["offer"]
+
+
+def test_other_error_on_card_edit_still_forgets_card(w, monkeypatch):
+    from hep.bot import app
+    from hep.bot.telegram import TelegramError
+    task, offer = _offer_card(w)
+
+    def gone(*args, **kwargs):
+        raise TelegramError("Bad Request: message to edit not found", 400)
+
+    monkeypatch.setattr(w.h.adapter, "edit_text", gone)
+    w.emit("task.cancelled", task, {}, recipients=[f"tg{EX}"])
+    assert app.cards_of(w.conn, task["id"]) == []
+
+
+def test_send_photos_failure_after_dispute_card_does_not_resend_card(w, monkeypatch):
+    from hep.bot import app
+    from hep.bot.telegram import TelegramNetworkError
+    task = _walk_dispute(w)
+
+    def down(chat_id, photos):
+        raise TelegramNetworkError("сеть недоступна")
+
+    monkeypatch.setattr(w.h.adapter, "send_photos", down)
+    w.emit("task.disputed", task, {"reason": "Фото не с этого места", "by": "agent"})
+    w.h.step()
+    cards = [m for m in w.h.adapter.outbox if m["chat_id"] == DISP and m["kind"] == "text"]
+    assert len(cards) == 1                                                  # карточка ушла один раз
+    assert any(c["chat_id"] == DISP and c["kind"] == "dispute" for c in app.cards_of(w.conn, task["id"]))
+    assert w.conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0] == 0
