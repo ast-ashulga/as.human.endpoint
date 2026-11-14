@@ -12,6 +12,10 @@
 (`_authorize`): человек обязан быть принципалом (`app.is_principal`; диспетчер им не считается) именно мандата этой
 задачи. Иначе «Это действие вам недоступно» и никаких вызовов `core.review_task`. Состояние задачи решает ядро:
 `nothing_to_review` → «Агент уже принял решение: …». `HepError` ловим сами.
+
+Карточка «📥 Сдано» (R76, T54) запоминается (рендерер и /review); решения агента, таймера и диспетчера приходят
+принципалу только правкой этой карточки (`notify._refresh_cards`), новых сообщений нет. «Доработать» проверяет
+лимит доработок и срок задания до запроса текста (R81).
 """
 import logging
 
@@ -46,22 +50,22 @@ wait_flow("principal_comment", what="комментарий", cancel="pr:{task_i
 
 # --- сообщение о сданном результате --------------------------------------------------------------------------------
 
-def _dist(m) -> str:
+def dist_text(m) -> str:
     return f"{round(m)} м" if m < 1000 else f"{m / 1000:.1f}".replace(".", ",") + " км"
 
 
-def _slot_summary(slot: dict, value) -> str | None:
-    """Одна часть сводки или None (слот пуст)."""
+def slot_summary(slot: dict, value, text_limit: int = MAX_SUMMARY_TEXT) -> str | None:
+    """Одна часть сводки или None (слот пуст). Её же берёт карточка спора (R77)."""
     kind = slot.get("type")
     if kind == "location" and isinstance(value, dict):
         if value.get("distance_m") is None:
             return "📍 отмечено"
-        text = f"📍 {_dist(value['distance_m'])} от места"
+        text = f"📍 {dist_text(value['distance_m'])} от места"
         return text + " (вне радиуса)" if value.get("within") is False else text
     if kind == "photo":
         return f"📷 {len(value)} фото" if value else None
     if kind == "text":
-        return f"📝 «{one_line(value, MAX_SUMMARY_TEXT)}»" if str(value).strip() else None
+        return f"📝 «{one_line(value, text_limit)}»" if str(value).strip() else None
     if kind == "choice":
         label = next((o.get("label") for o in slot.get("options", []) if o.get("value") == value), None)
         return label or str(value)
@@ -73,7 +77,7 @@ def _slot_summary(slot: dict, value) -> str | None:
 
 
 def _summary(slots: list, result: dict) -> str:
-    parts = [_slot_summary(slot, result[slot["name"]]) for slot in slots if result.get(slot["name"]) is not None]
+    parts = [slot_summary(slot, result[slot["name"]]) for slot in slots if result.get(slot["name"]) is not None]
     return " · ".join(p for p in parts if p)
 
 
@@ -85,7 +89,7 @@ def _buttons(task_id: str, redo_left: bool) -> list[list[tuple[str, str]]]:
     return [row]
 
 
-def _photos(conn, cfg, task_id: str) -> list[bytes]:
+def photo_bytes(conn, cfg, task_id: str) -> list[bytes]:
     """Содержимое фото результата; читаются только файлы внутри `cfg.media_dir`, нечитаемые пропускаются.
     Альбомами по 10 их разбивает адаптер (`send_photos`)."""
     root = cfg.media_dir.resolve()
@@ -124,14 +128,14 @@ def submitted_message(conn, cfg, task_id: str):
     ]
     summary = _summary(view["slots"], task.get("result") or {})
     text = "\n".join(head) + ("\n\n" + summary if summary else "")
-    return text, _buttons(task_id, (task.get("redo_count") or 0) < redo_limit), _photos(conn, cfg, task_id)
+    return text, _buttons(task_id, (task.get("redo_count") or 0) < redo_limit), photo_bytes(conn, cfg, task_id)
 
 
 @renderer("task.submitted")
 def render_submitted(conn, cfg, event, recipient, ctx):
-    """Сданный результат принципалу. Агент успел раньше (задача уже не `submitted`) — слать нечего."""
+    """Сданный результат принципалу — карточка (R76). Агент успел раньше (задача уже не `submitted`) — слать нечего."""
     message = submitted_message(conn, cfg, event["task_id"])
-    return [message] if message else []
+    return [(*message, ("principal", "submitted"))] if message else []
 
 
 # --- права -------------------------------------------------------------------------------------------------------------
@@ -224,8 +228,23 @@ def on_press(ctx) -> None:
         _clear(ctx, message_id)
         ctx.reply(_decided_text(ctx.conn, task_id))
         return
+    refusal = _redo_refusal(ctx.conn, task) if decision == "redo" else None
+    if refusal:                                       # R81: отказ сразу, а не после написанного комментария
+        ctx.reply(refusal)
+        return
     _expect_comment(ctx, task_id, decision, message_id)
     ctx.reply(TEXT_ASK_COMMENT, [[("✖️ Отмена", f"pr:{task_id}:cancel")]])
+
+
+def _redo_refusal(conn, task: dict) -> str | None:
+    """R81: те же проверки, что `review._redo` делает после текста, в том же порядке: лимит, затем срок задания."""
+    with store.tx(conn):
+        redo_limit = views.template_of(conn, task)["content"].get("redo_limit", 1)
+    if (task.get("redo_count") or 0) >= redo_limit:
+        return TEXT_REDO_LIMIT
+    if task.get("work_by") and clock.now() >= clock.parse_iso(task["work_by"]):
+        return TEXT_TOO_LATE
+    return None
 
 
 @awaiting("principal_comment")
@@ -282,7 +301,8 @@ def _decide(ctx, task_id: str, decision: str, comment, message_id, payload=None)
 @command("review", role="principal")
 def cmd_review(ctx) -> None:
     """Задачи в `submitted` мандатов, где человек — принципал, с теми же кнопками (и фото). Ожидание комментария
-    сбросил маршрутизатор (любая команда, R57)."""
+    сбросил маршрутизатор (любая команда, R57). Каждое сообщение — карточка (R76): правится по решению."""
+    from hep.bot import notify                        # notify импортирует модули-обработчики: импорт по месту
     with store.tx(ctx.conn):
         mine, mandates = [], {}
         rows = ctx.conn.execute("SELECT id, mandate_id FROM task WHERE state = 'submitted' "
@@ -299,7 +319,9 @@ def cmd_review(ctx) -> None:
         if message is None:
             continue
         text, buttons, photos = message
-        ctx.reply(text, buttons)
+        message_id = ctx.reply(text, buttons)
+        notify.remember_card(ctx.conn, task_id, ctx.ev.chat_id, "principal", "submitted", message_id,
+                             app._clip(text))
         if photos:
             ctx.adapter.send_photos(ctx.ev.chat_id, photos)
         shown += 1

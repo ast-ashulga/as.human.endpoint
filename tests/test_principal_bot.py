@@ -4,10 +4,14 @@
 `principal.telegram` демо-мандата), исполнитель задач — `tg3`, диспетчер — `tg1` (@disp). `hep_env` выставлен
 всем тестам (R44: путь через спор и возврат читает настройки из окружения).
 """
+from datetime import timedelta
+
 import pytest
 
 from hep import clock, core, haatpay, store
-from hep.core import _task, events, executors
+from hep.bot import app
+from hep.bot.telegram import TelegramError
+from hep.core import _task, dispatch, events, executors
 from tests.helpers import BotHarness, McpClient, hep_env, init_db, make_task
 
 WALK = "hep.demo/walk@0.0.1"
@@ -182,6 +186,8 @@ def test_principal_accept_decided_by_principal(env, bot):
 
     bot.step()
     assert f"+{net} ħ" in bot.last_text(WORKER)          # исполнитель получил «принято»
+    assert bot.last_text(PRINCIPAL) == f"✅ Принято, исполнитель получит {net} ħ"     # R76: принципалу — без денег
+    assert card_of(bot, task)["text"].endswith("\n\n✅ Принято вами")
 
     with McpClient(cfg) as client:                       # агент опоздал: решение принципала окончательное
         data, _, is_error = client.call("review_task", task_id=task["id"], decision="accept")
@@ -217,7 +223,7 @@ def test_principal_redo_requires_comment_text(env, bot):
     assert bot.last_text(PRINCIPAL) == "✏️ Отправлено на доработку: исполнитель получит комментарий"
     assert (PRINCIPAL, mid) in bot.adapter.cleared
 
-    assert pending_for(conn, "task.redo") == [f"tg{WORKER}"]      # рендерер task.redo — не T44
+    assert pending_for(conn, "task.redo") == [f"tg{PRINCIPAL}", f"tg{WORKER}"]      # R76: и принципал (только правка)
 
     bot.send_text(PRINCIPAL, "ещё что-то")                              # ожидание снято, это обычный текст
     assert state_of(conn, task["id"])["extra"]["last_comment"] == "Фото тёмные, переснимите днём"
@@ -234,7 +240,7 @@ def test_principal_dispute_with_reason(env, bot):
     assert after["state"] == "disputed" and after["extra"]["dispute"]["reason"] == "Фото не с этого места"
     assert after["extra"]["dispute"]["by"] == "principal"
     assert bot.last_text(PRINCIPAL) == "⚖️ Спор открыт: решит диспетчер"
-    assert pending_for(conn, "task.disputed") == sorted([f"tg{WORKER}", f"tg{DISP}"])    # исполнитель и диспетчер
+    assert pending_for(conn, "task.disputed") == sorted([f"tg{WORKER}", f"tg{DISP}", f"tg{PRINCIPAL}"])   # + R76
 
 
 def test_comment_survives_bot_restart(env):
@@ -243,7 +249,9 @@ def test_comment_survives_bot_restart(env):
     with BotHarness(cfg) as first:
         deliver(first, cfg, conn, task)
         first.press(PRINCIPAL, f"pr:{task['id']}:redo")
-    with BotHarness(cfg) as second:                                    # новый процесс бота, та же база
+    # новый процесс бота, та же база и тот же Telegram (номера сообщений не начинаются заново: в реестре карточек
+    # лежит message_id карточки, у свежего FakeAdapter он совпал бы с чужим сообщением)
+    with BotHarness(cfg, adapter=first.adapter) as second:
         second.send_text(PRINCIPAL, "Переснимите")
         assert second.last_text(PRINCIPAL).startswith("✏️ Отправлено на доработку")
     assert state_of(conn, task["id"])["state"] == "accepted"
@@ -261,13 +269,27 @@ def test_blank_comment_asks_again(env, bot):
     assert state_of(conn, task["id"])["state"] == "accepted"
 
 
-def test_redo_limit_message_when_comment_arrives(env, bot):
+def test_redo_limit_refused_before_asking_comment(env, bot, monkeypatch):
+    """R81: «Доработать» при исчерпанном лимите отказывает сразу, текст не запрашивается."""
     cfg, conn = env
     task = submitted(cfg, conn, redo_count=1)
+    calls = count_review_calls(monkeypatch)
     bot.press(PRINCIPAL, f"pr:{task['id']}:redo")                       # устаревшая кнопка
-    bot.send_text(PRINCIPAL, "Ещё раз")
-    assert "Лимит доработок исчерпан" in bot.last_text(PRINCIPAL)
+    assert bot.last_text(PRINCIPAL) == "Лимит доработок исчерпан: остаётся принять или оспорить"
+    assert not await_of(conn) and calls == []
     assert state_of(conn, task["id"])["state"] == "submitted"
+    bot.press(PRINCIPAL, f"pr:{task['id']}:disp")                       # спор при этом доступен
+    assert bot.last_text(PRINCIPAL) == "Напишите комментарий одним сообщением"
+
+
+def test_redo_after_work_by_refused_before_asking_comment(env, bot, monkeypatch):
+    """R81: срок задания прошёл — тот же ответ, что ядро дало бы после текста, но сразу."""
+    cfg, conn = env
+    task = submitted(cfg, conn, work_by=clock.iso(clock.now() - timedelta(minutes=1)))
+    calls = count_review_calls(monkeypatch)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo")
+    assert bot.last_text(PRINCIPAL) == "Доработку запросить уже нельзя: срок задания прошёл"
+    assert not await_of(conn) and calls == []
 
 
 # --- агент успел раньше ---------------------------------------------------------------------------------------------
@@ -514,3 +536,117 @@ def test_unexpected_error_rearms_comment(env, bot, monkeypatch):
     monkeypatch.setattr(core, "review_task", real)
     bot.send_text(PRINCIPAL, "Причина спора")
     assert state_of(conn, task["id"])["state"] == "disputed"
+
+
+# --- R76: карточка «📥 Сдано» правится, новых сообщений принципалу нет (T54) ------------------------------------
+
+def card_of(bot, task, chat=PRINCIPAL):
+    """Карточка «📥 Сдано» задачи в чате (сообщение с текстом; после правки текст в outbox уже новый)."""
+    return next(m for m in bot.adapter.outbox if m["chat_id"] == chat and m["kind"] == "text"
+                and m["text"].startswith("📥 Сдано") and task["id"] in m["text"])
+
+
+def principal_messages(bot, chat=PRINCIPAL):
+    return [m for m in bot.adapter.outbox if m["chat_id"] == chat]
+
+
+def undelivered(conn):
+    return conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0]
+
+
+def principal_cards(conn, task, chat=PRINCIPAL):
+    return [c for c in app.cards_of(conn, task["id"]) if c["chat_id"] == chat]
+
+
+@pytest.mark.parametrize("decision, line", [
+    ("accept", "✅ Принято агентом"), ("redo", "✏️ Возвращено на доработку")])
+def test_agent_decision_edits_principal_card_only(env, bot, decision, line):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    card = card_of(bot, task)
+    original, before = card["text"], len(principal_messages(bot))
+    assert principal_cards(conn, task)                                  # карточка запомнена
+    core.review_task(conn, task_id=task["id"], decision=decision, comment="Переснимите днём", actor="agent",
+                     actor_id="claude-code", cfg=cfg)
+    bot.step()
+    card = card_of(bot, task)
+    assert card["text"] == f"{original}\n\n{line}"
+    assert card["buttons"] is None
+    assert len(principal_messages(bot)) == before                       # ни одного нового сообщения
+    assert principal_cards(conn, task) == [] and undelivered(conn) == 0
+
+
+def test_auto_accept_edits_principal_card(env, bot, frozen_clock):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    before = len(principal_messages(bot))
+    frozen_clock.advance(clock.parse_iso(task["review_by"]) - clock.now() + timedelta(minutes=1))   # таймер примет сам
+    bot.step()
+    assert state_of(conn, task["id"])["state"] == "settled"
+    assert card_of(bot, task)["text"].endswith("\n\n✅ Принято автоматически")
+    assert len(principal_messages(bot)) == before
+
+
+@pytest.mark.parametrize("winner, line", [
+    ("caller", "⚖️ Спор решён в пользу заказчика"), ("executor", "⚖️ Спор решён в пользу исполнителя")])
+def test_dispute_keeps_card_until_resolution(env, bot, winner, line):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    original, before = card_of(bot, task)["text"], len(principal_messages(bot))
+    core.review_task(conn, task_id=task["id"], decision="dispute", comment="Не то место", actor="agent",
+                     actor_id="claude-code", cfg=cfg)
+    bot.step()
+    assert card_of(bot, task)["text"] == f"{original}\n\n⚖️ Открыт спор"
+    assert card_of(bot, task)["buttons"] is None
+    assert principal_cards(conn, task)                                  # ждёт решения спора
+    dispatch.resolve_dispute(conn, task_id=task["id"], winner=winner, dispatcher_id=f"tg{DISP}", cfg=cfg)
+    bot.step()
+    assert card_of(bot, task)["text"] == f"{original}\n\n⚖️ Открыт спор\n{line}"
+    assert len(principal_messages(bot)) == before
+    assert principal_cards(conn, task) == [] and undelivered(conn) == 0
+
+
+def test_review_command_card_is_edited_too(env, bot):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    announce(cfg, conn, task)
+    bot.send_text(PRINCIPAL, "/review")                                 # та же задача — две карточки
+    cards = [m for m in principal_messages(bot) if m["kind"] == "text" and m["text"].startswith("📥")]
+    assert len(cards) == 2
+    core.review_task(conn, task_id=task["id"], decision="accept", actor="agent", actor_id="claude-code", cfg=cfg)
+    bot.step()
+    assert all(m["text"].endswith("✅ Принято агентом") and m["buttons"] is None for m in cards)
+
+
+@pytest.mark.parametrize("error", [TelegramError("Bad Request: message to edit not found", 400),
+                                   RuntimeError("что-то сломалось")])
+def test_card_edit_failure_does_not_block_delivery(env, bot, monkeypatch, error):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+
+    def boom(*a, **kw):
+        raise error
+    monkeypatch.setattr(bot.adapter, "edit_text", boom)
+    core.review_task(conn, task_id=task["id"], decision="accept", actor="agent", actor_id="claude-code", cfg=cfg)
+    bot.step()
+    assert "+" in bot.last_text(WORKER) and "ħ" in bot.last_text(WORKER)      # исполнитель своё получил
+    assert undelivered(conn) == 0
+    assert principal_cards(conn, task) == []                                   # карточка забыта
+    bot.step()                                                                 # и повторно не правится
+    assert undelivered(conn) == 0
+
+
+def test_principal_who_is_executor_gets_money_once_and_card_edit(env, bot):
+    """Демо-владелец: принципал сам выполнил задачу — «принято! +N ħ» ему как исполнителю, карточка правится."""
+    cfg, conn = env
+    task = submitted(cfg, conn, executor_id=f"tg{PRINCIPAL}")
+    deliver(bot, cfg, conn, task)
+    core.review_task(conn, task_id=task["id"], decision="accept", actor="agent", actor_id="claude-code", cfg=cfg)
+    bot.step()
+    money = [t for t in bot.texts(PRINCIPAL) if "ħ на кошелёк" in t]
+    assert len(money) == 1
+    assert card_of(bot, task)["text"].endswith("✅ Принято агентом")
