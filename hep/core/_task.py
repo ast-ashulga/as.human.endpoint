@@ -159,11 +159,13 @@ def finish_payout(conn, task: dict, *, decided_by: str, actor: str, cfg, note: s
     return task
 
 
-def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None) -> dict:
+def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None,
+                  recipients: list[str] | None = None) -> dict:
     """Конечный переход с возвратом: to ∈ {expired, cancelled, rejected, refunded}. Переход (только из
     состояний, допустимых для `to`, см. REFUND_FROM; раньше любых денег) →
     haatpay.create_refund(idem_key=f'refund:{task_id}') → mandate.release → extra.refund →
-    событие task.<to> (data). Всё в транзакции вызывающего."""
+    событие task.<to> (data). `recipients` — получатели события как есть (None — по таблице получателей;
+    R48). Всё в транзакции вызывающего."""
     _require_tx(conn, "finish_refund")
     if to not in REFUND_FROM:
         raise ValueError(f"finish_refund: to должен быть одним из {sorted(REFUND_FROM)}, получено {to!r}")
@@ -176,5 +178,5 @@ def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data
     mandate.release(conn, task["mandate_id"], amount)
     task["extra"] = {**(task.get("extra") or {}), "refund": {"id": refund["id"], "amount": amount}}
     save(conn, task)
-    events.emit(conn, f"task.{to}", task, dict(data or {}))
+    events.emit(conn, f"task.{to}", task, dict(data or {}), recipients=recipients)
     return task

@@ -4,11 +4,11 @@ title: human() целиком — 9 шагов в одной транзакци�
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: done
 model: opus
 advisor: true
-owner: ""
-depends_on: [T20, T30, T31]
+owner: opus-impl
+depends_on: [T20, T30, T31, T26]
 files: [hep/core/create.py, tests/test_human.py]
 verify: pytest -q tests/test_human.py
 ---

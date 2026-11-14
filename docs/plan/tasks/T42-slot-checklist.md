@@ -4,12 +4,12 @@ title: Бот — слот checklist (пункты по одному, свои �
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: done
 model: haiku
 advisor: false
-owner: ""
-depends_on: [T11, T13]
-files: [hep/bot/slot_ui/checklist.py, tests/test_slot_checklist.py]
+owner: haiku-impl
+depends_on: [T11, T13, T47]
+files: [hep/bot/slot_ui/checklist.py, tests/test_slot_checklist.py, hep/bot/dialog.py]
 verify: pytest -q tests/test_slot_checklist.py
 ---
 
@@ -23,7 +23,7 @@ verify: pytest -q tests/test_slot_checklist.py
 
 - Пункты — `task['rendered']['items'][slot['name']]` (список строк).
 - Подписи кнопок — `slot.get('labels', {})`: `yes` по умолчанию «✅ Да», `no` — «❌ Нет» (`docs/protocol.md:49`).
-- `ask`: первый неотвеченный пункт: «[k/n] <prompt>\nПункт 2/3: <текст пункта>» и две кнопки `ck:<task_id>:<slot_idx>:<item_idx>:y` и `…:n`.
+- `ask`: первый неотвеченный пункт: `slot_ui.header(task, idx)` + «<prompt>\nПункт 2/3: <текст пункта>» и две кнопки `ck:<task_id>:<slot_idx>:<item_idx>:y` и `…:n`.
 - `handle(InButton)`: разобрать `data.split(':')`; `item_idx` не равен текущему → «Это уже неактуально», `('stay', None)`; иначе записать `state['answers'].append({'item': текст, 'ok': y == 'y'})`; если пункты кончились → `('done', state['answers'])`, иначе спросить следующий пункт и `('stay', None)`.
 - Текст вместо кнопки → «Отметьте пункт кнопкой» и `('stay', None)`.
 - `summary(slot, value)` → значки через пробел: `'✅ ❌ ✅'`.

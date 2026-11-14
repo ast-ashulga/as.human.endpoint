@@ -4,12 +4,12 @@ title: MCP-сервер — все десять инструментов, ожи
 wave: 2
 stage: 4
 lane: mcp
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [G1, T20, T26, T32]
-files: [hep/mcp_server.py, hep/mcp_tools/common.py, hep/mcp_tools/tasks.py, hep/mcp_tools/templates.py, hep/mcp_tools/mandate.py, tests/test_mcp_tools.py]
+files: [hep/mcp_server.py, hep/mcp_tools/common.py, hep/mcp_tools/tasks.py, hep/mcp_tools/templates.py, hep/mcp_tools/mandate.py, tests/test_mcp_tools.py, tests/test_mcp_skeleton.py, hep/mcp_tools/human.py]
 verify: pytest -q tests/test_mcp_tools.py
 ---
 

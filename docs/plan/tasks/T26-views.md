@@ -4,11 +4,11 @@ title: Представления — задача для агента, спис
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
-depends_on: [T13]
+owner: sonnet-impl
+depends_on: [T13, T20]
 files: [hep/core/views.py, tests/test_views.py]
 verify: pytest -q tests/test_views.py
 ---

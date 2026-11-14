@@ -4,11 +4,11 @@ title: Действия диспетчера в ядре — одобрение,
 wave: 2
 stage: 4
 lane: templates
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
-depends_on: [T13]
+owner: sonnet-impl
+depends_on: [T13, T32, T24]
 files: [hep/core/dispatch.py, tests/test_dispatch_core.py]
 verify: pytest -q tests/test_dispatch_core.py
 ---

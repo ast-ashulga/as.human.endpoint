@@ -139,6 +139,42 @@ def handle_is_dispatcher(handle: str, cfg) -> bool:
     return not _is_chat_handle(value) and value in names
 
 
+def _all_by_handle(conn, handle) -> list[dict]:
+    """Все зарегистрированные, к кому относится адрес: по id — не больше одного, по нику — все с этим ником."""
+    parsed = _parse_handle(handle)
+    if parsed is None:
+        return []
+    kind, value = parsed
+    if kind == "id":
+        executor = get_executor(conn, value)
+        return [executor] if executor else []
+    return [e for e in list_executors(conn) if _executor_username(e) == value]
+
+
+def dispatcher_route(conn, route_to, cfg) -> str | None:
+    """Адресат `route_to` — диспетчер (R58, R62): во что закрепить адрес задачи, или None.
+
+    - ровно один зарегистрированный с этим адресом и он диспетчер (`is_dispatcher`, по id или нику) —
+      его `tg<id>`: задачу возьмёт только этот человек, а не тот, кто потом займёт ник (R62);
+    - адрес совпал у нескольких зарегистрированных — None (не короткий путь);
+    - никто не зарегистрирован, но адрес совпал с записью `HEP_DISPATCHERS` — сам адрес: закреплять пока
+      не за кем, задача адресована по нику, как раньше."""
+    if not route_to:
+        return None
+    matches = _all_by_handle(conn, route_to)
+    if len(matches) == 1:
+        return matches[0]["id"] if is_dispatcher(matches[0], cfg) else None
+    if not matches and handle_is_dispatcher(route_to, cfg):
+        return route_to
+    return None
+
+
+def route_is_dispatcher(conn, route_to, cfg) -> bool:
+    """Адресат `route_to` — диспетчер (R58): один признак для `create` (offered вместо pending) и вида для
+    бота. Подробности и закрепление адреса — `dispatcher_route` (R62)."""
+    return dispatcher_route(conn, route_to, cfg) is not None
+
+
 def has_skills(executor: dict, skills: list[str], cfg) -> bool:
     """Диспетчер — все навыки."""
     if is_dispatcher(executor, cfg):

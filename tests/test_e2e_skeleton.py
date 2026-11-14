@@ -110,17 +110,8 @@ def test_review_merge_end_to_end(world, mcp, bot_harness):
     assert "Traceback" not in mcp.stderr
 
 
-def test_template_stringified_object_rejected_cleanly(world, mcp):
-    """Описание на месте появится в T21; пока объект, пришедший строкой, даёт понятную ошибку, а сервер живёт."""
-    stringified = json.dumps({"title": "Проверить вывеску", "brief": "Сфотографируйте вывеску у входа.",
-                              "slots": [{"name": "photo", "type": "text", "prompt": "Что на вывеске?"}]},
-                             ensure_ascii=False)
-    data, _, is_error = mcp.call("human", template=stringified, idempotency_key="e2e-str")
-    assert is_error
-    assert data["error"] == "bad_template"      # T21 заменит это созданием черновика: тогда тест переписать
-    assert data["message"] and "Traceback" not in data["message"]
-
-    # сломанный JSON — тоже понятная ошибка, не падение
+def test_template_broken_json_rejected_cleanly(world, mcp):
+    """Сломанный JSON в template — понятная ошибка, а не падение; сервер живёт."""
     data, _, is_error = mcp.call("human", template='{"title": ', idempotency_key="e2e-str-2")
     assert is_error and data["error"] == "bad_input"
 

@@ -4,10 +4,10 @@ title: Консоль — seed-walks, просмотр, review, cancel, wallet, 
 wave: 2
 stage: 5
 lane: cli
-status: todo
+status: done
 model: haiku
 advisor: false
-owner: ""
+owner: haiku-impl
 depends_on: [T07, T20, T26, T32]
 files: [hep/setup.py, hep/cli/commands/seed.py, hep/cli/commands/templates.py, hep/cli/commands/review.py, hep/cli/commands/money.py, tests/test_cli_full.py]
 verify: pytest -q tests/test_cli_full.py

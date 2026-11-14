@@ -1,0 +1,333 @@
+"""T26: представления — задача для агента, список, задание для исполнителя, фото."""
+import json
+from datetime import timedelta
+
+import pytest
+
+from hep import clock, store
+from hep.core import _task, executors, mandate, views
+from hep.errors import HepError
+from tests.helpers import hep_env, init_db, make_draft, make_task
+
+WALK = "hep.demo/walk@0.0.1"          # redo_limit 1
+REVIEW = "hep.dev/review_merge@0.0.1"  # redo_limit 0
+AGENT = "agent-1"
+MND = "mnd_demo"
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch, frozen_clock):
+    cfg, conn = init_db(tmp_path)
+    hep_env(monkeypatch, cfg, HEP_MANDATE=MND)
+    yield cfg, conn
+    conn.close()
+
+
+def mk(conn, cfg, ref=WALK, state="offered", **kw):
+    return make_task(conn, template_ref=ref, state=state, cfg=cfg, **kw)
+
+
+def view(conn, task_id):
+    return views.get_task(conn, agent_id=AGENT, task_id=task_id, mandate_id=MND)
+
+
+def code(exc_info) -> str:
+    return exc_info.value.code
+
+
+# ---------------------------------------------------------------------------------------------- agent_view
+
+def test_view_before_submit_has_no_result(db):
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    for state, kw in (("pending", {}), ("offered", {}), ("accepted", {"executor_id": "tg2"})):
+        v = view(conn, mk(conn, cfg, state=state, **kw)["id"])
+        assert "result" not in v and "evidence" not in v, state
+        assert v["state"] == state and v["terminal"] is False and v["redo"] == "0/1"
+        assert v["aborts"] == [] and v["decided_by"] is None and v["payout"] is None
+        assert "rejection" not in v
+    done = mk(conn, cfg, state="submitted", executor_id="tg2", result={"impressions": "ok"})["id"]
+    v = view(conn, done)
+    assert v["result"] == {"impressions": "ok"}
+    ex = executors.get_executor(conn, "tg2")
+    assert v["evidence"]["executor"] == {"alias": ex["alias"], "legal_status": ex["legal_status"]}
+    assert v["evidence"]["channel"] == "telegram" and v["evidence"]["lenient"] is False
+    assert v["evidence"]["submitted_at"] and set(v["evidence"]) == {
+        "level", "channel", "lenient", "executor", "accepted_at", "submitted_at"}
+
+
+def test_view_hides_paths_and_identity(db):
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve_secret", name="Ева Секретная")
+    result = {"photos": [{"sha256": "ab", "bytes": 3, "path": "/srv/media/x.jpg"}], "note": "ok"}
+    t = mk(conn, cfg, state="submitted", executor_id="tg2", result=result, route_to="@eve_secret",
+           history=[{"state": "offered", "at": "2026-11-13T09:00:00+00:00", "actor": "agent-1", "note": ""},
+                    {"state": "accepted", "at": "2026-11-13T09:05:00+00:00", "actor": "tg2", "note": ""}])
+    v = view(conn, t["id"])
+    compact = views.list_tasks(conn, agent_id=AGENT, mandate_id=MND)
+    text = json.dumps([v, compact], ensure_ascii=False)
+    for secret in ("path", "/srv/media", "tg2", "eve_secret", "Ева", "chat_id", "executor_id", "username"):
+        assert secret not in text, secret
+    assert v["result"]["photos"] == [{"sha256": "ab", "bytes": 3}]
+    assert v["executor"] == ex["alias"]
+    assert [h["actor"] for h in v["history"]] == ["agent-1", ex["alias"]]
+    # условия задачи (ответ human): offered_to — то, что агент передал сам
+    assert views.terms_view(t)["offered_to"] == "@eve_secret"
+
+
+def test_next_hint_per_state(db):
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    wait = "ждите через get_task (wait_seconds до 55)"
+    expect = {
+        "pending": "ждите одобрения диспетчером через get_task (wait_seconds до 55)",
+        "offered": wait, "accepted": wait,
+        "submitted": "проверьте result (фото — get_task с include_photos: true) и вызовите review_task: "
+                     "accept, redo (только если результат неполный) или dispute",
+        "settled": "задача завершена", "refunded": "задача завершена", "rejected": "задача завершена",
+        "cancelled": "задача завершена", "expired": "задача завершена",
+    }
+    for state, hint in expect.items():
+        kw = {"executor_id": "tg2"} if state in ("accepted", "submitted") else {}
+        v = view(conn, mk(conn, cfg, state=state, **kw)["id"])
+        assert v["next"] == hint, state
+        assert v["terminal"] is (state in _task.TERMINAL)
+    d = mk(conn, cfg, state="disputed", executor_id="tg2")
+    assert view(conn, d["id"])["next"] == f"спор решает диспетчер до {d['deadline_at']}"
+
+
+def test_next_without_redo_when_exhausted(db):
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    hint = "проверьте result (фото — get_task с include_photos: true) и вызовите review_task: accept или dispute"
+    spent = mk(conn, cfg, state="submitted", executor_id="tg2", redo_count=1)
+    v = view(conn, spent["id"])
+    assert v["redo"] == "1/1" and v["next"] == hint and "redo" not in v["next"]
+    never = mk(conn, cfg, ref=REVIEW, state="submitted", executor_id="tg2")      # redo_limit 0
+    v = view(conn, never["id"])
+    assert v["redo"] == "0/0" and v["next"] == hint
+    assert "redo" in view(conn, mk(conn, cfg, state="submitted", executor_id="tg2")["id"])["next"]
+
+
+def test_aborts_and_rejection_and_payout_shapes(db):
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    ex = executors.get_executor(conn, "tg2")
+    aborts = [{"executor_id": "tg2", "alias": ex["alias"], "reason": "не успеваю", "at": "2026-11-13T10:00:00+00:00"}]
+    v = view(conn, mk(conn, cfg, state="offered", aborts=aborts, excluded=["tg2"])["id"])
+    assert v["aborts"] == [{"alias": ex["alias"], "reason": "не успеваю", "at": "2026-11-13T10:00:00+00:00"}]
+    assert "tg2" not in json.dumps(v, ensure_ascii=False)
+
+    rej = mk(conn, cfg, state="rejected", extra={"rejection": {"reason": "нельзя"}})
+    v = view(conn, rej["id"])
+    assert v["rejection"] == {"reason": "нельзя"} and v["payout"] is None
+
+    paid = mk(conn, cfg, state="settled", executor_id="tg2", ever_submitted=1, decided_by="agent",
+              extra={"payout": {"id": "pay_1", "gross": 10, "fee": 1, "net": 9}})
+    v = view(conn, paid["id"])
+    assert v["payout"] == {"id": "pay_1", "status": "succeeded", "net": 9, "fee": 1, "receipt": None}
+    assert v["decided_by"] == "agent" and v["state"] == "settled" and "result" in v and "evidence" in v
+    assert view(conn, mk(conn, cfg, state="cancelled")["id"])["payout"] is None
+
+
+# ---------------------------------------------------------------------------------------------- get_task / list_tasks
+
+def test_get_task_reads_with_revoked_or_expired_mandate(db):
+    cfg, conn = db
+    tid = mk(conn, cfg)["id"]
+    with store.tx(conn):
+        m = store.doc_get(conn, "mandate", MND)
+        m["status"] = "revoked"
+        store.doc_put(conn, "mandate", MND, m)
+    assert view(conn, tid)["task_id"] == tid
+    assert [r["task_id"] for r in views.list_tasks(conn, agent_id=AGENT, mandate_id=MND)] == [tid]
+    with store.tx(conn):
+        m = store.doc_get(conn, "mandate", MND)
+        m.update(status="active", valid_until="2026-01-01T00:00:00+00:00")
+        store.doc_put(conn, "mandate", MND, m)
+    assert view(conn, tid)["task_id"] == tid
+    with store.tx(conn):
+        m = store.doc_get(conn, "mandate", MND)
+        m["agent"] = "someone-else"
+        store.doc_put(conn, "mandate", MND, m)
+    with pytest.raises(HepError) as e:
+        view(conn, tid)
+    assert code(e) == "agent_mismatch"
+    with pytest.raises(HepError) as e:
+        views.list_tasks(conn, agent_id=AGENT, mandate_id="mnd_nope")
+    assert code(e) == "no_mandate"
+
+
+def test_get_task_foreign_task_not_found_and_untouched(db, monkeypatch):
+    cfg, conn = db
+    with store.tx(conn):
+        other = dict(store.doc_get(conn, "mandate", MND), id="mnd_other")
+        store.doc_put(conn, "mandate", "mnd_other", other)
+    own = mk(conn, cfg)["id"]
+    foreign = mk(conn, cfg, mandate_id="mnd_other")
+    calls = []
+    monkeypatch.setattr(views.timers, "apply_due", lambda c, task_id: calls.append(task_id) or 0)
+    for task_id in (foreign["id"], "tsk_net"):
+        with pytest.raises(HepError) as e:
+            view(conn, task_id)
+        assert code(e) == "task_not_found"
+    assert calls == []                                   # ленивые таймеры чужой задачи не запускались
+    with store.tx(conn):
+        after = _task.load(conn, foreign["id"])
+    assert after["state"] == foreign["state"] and after["updated_at"] == foreign["updated_at"]
+    assert view(conn, own)["task_id"] == own and calls == [own]
+
+
+def test_list_tasks_filters_and_order(db):
+    cfg, conn = db
+    a = mk(conn, cfg, state="cancelled")["id"]
+    clock.advance(timedelta(minutes=5))
+    b = mk(conn, cfg, ref=REVIEW)["id"]
+    clock.advance(timedelta(minutes=5))
+    c = mk(conn, cfg)["id"]
+    d = mk(conn, cfg, state="pending")["id"]
+    lst = lambda **kw: [r["task_id"] for r in views.list_tasks(conn, agent_id=AGENT, mandate_id=MND, **kw)]
+    assert lst() == [d, c, b, a]
+    assert lst(state="offered") == [c, b]
+    assert lst(state=["cancelled", "pending"]) == [d, a]
+    assert lst(template="hep.demo/walk") == [d, c, a]
+    assert lst(template=REVIEW) == [b]
+    assert lst(state="offered", template="hep.demo/walk") == [c]
+    assert lst(limit=2) == [d, c]
+    assert lst(limit=1, state=["offered"]) == [c]
+    row = views.list_tasks(conn, agent_id=AGENT, mandate_id=MND, limit=1)[0]
+    assert set(row) == {"task_id", "template", "state", "reward", "parent_task", "created_at", "updated_at",
+                        "deadline_at", "executor"}
+    assert row["template"] == {"ref": WALK} and row["executor"] is None
+    # чужой мандат не виден
+    with store.tx(conn):
+        other = dict(store.doc_get(conn, "mandate", MND), id="mnd_other")
+        store.doc_put(conn, "mandate", "mnd_other", other)
+    mk(conn, cfg, mandate_id="mnd_other")
+    assert len(lst()) == 4
+    for bad in ({"state": "bogus"}, {"state": ["offered", "bogus"]}, {"state": []}, {"state": 5},
+                {"limit": 0}, {"limit": True}, {"limit": "5"}, {"template": 7}):
+        with pytest.raises(HepError) as e:
+            lst(**bad)
+        assert code(e) == "bad_input", bad
+    assert len(lst(limit=100)) == 4
+
+
+def test_list_tasks_shows_executor_alias(db):
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    tid = mk(conn, cfg, state="accepted", executor_id="tg2")["id"]
+    row = views.list_tasks(conn, agent_id=AGENT, mandate_id=MND)[0]
+    assert row["task_id"] == tid and row["executor"] == ex["alias"]
+
+
+# ---------------------------------------------------------------------------------------------- executor_view / photos
+
+def test_executor_view_keeps_fields_and_adds_new_ones(db):
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    t = mk(conn, cfg, state="accepted", executor_id="tg2")
+    v = views.executor_view(conn, t["id"])
+    for key in ("task_id", "state", "template_ref", "title", "brief", "slots", "rendered", "reward", "net",
+                "principal_name", "prohibited", "lenient", "parent_task", "created_at", "deadline_at", "work_by",
+                "accept_by", "complete_by", "review_by"):
+        assert key in v, key
+    assert v["is_draft"] is False and v["draft_to_dispatcher"] is False and v["redo_comment"] is None
+    assert v["executor_alias"] == ex["alias"]
+    assert views.executor_view(conn, mk(conn, cfg)["id"])["executor_alias"] is None
+    with pytest.raises(HepError) as e:
+        views.executor_view(conn, "tsk_net")
+    assert code(e) == "task_not_found"
+
+
+def test_executor_view_redo_comment(db):
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    t = mk(conn, cfg, state="accepted", executor_id="tg2", redo_count=1, extra={"last_comment": "добавьте фото"})
+    assert views.executor_view(conn, t["id"])["redo_comment"] == "добавьте фото"
+    first = mk(conn, cfg, state="accepted", executor_id="tg2", extra={"last_comment": "спасибо"})
+    assert views.executor_view(conn, first["id"])["redo_comment"] is None
+
+
+def test_executor_view_draft_flags(db):
+    cfg, conn = db
+    draft = make_draft(conn, inline={
+        "title": "Проверить вывеску", "brief": "Сфотографируйте вывеску кафе",
+        "slots": [{"name": "photo", "type": "photo", "prompt": "Фото вывески", "min": 1, "max": 1}]})
+    to_disp = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@disp")["id"])
+    assert to_disp["is_draft"] is True and to_disp["draft_to_dispatcher"] is True
+    open_offer = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"])["id"])
+    assert open_offer["is_draft"] is True and open_offer["draft_to_dispatcher"] is False
+    to_other = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@eve")["id"])
+    assert to_other["is_draft"] is True and to_other["draft_to_dispatcher"] is False
+    verified = views.executor_view(conn, mk(conn, cfg, route_to="@disp")["id"])
+    assert verified["is_draft"] is False and verified["draft_to_dispatcher"] is False
+
+
+def test_task_photos_max_12(db):
+    cfg, conn = db
+    t = mk(conn, cfg, state="submitted", executor_id="tg1", result={
+        "photos": [{"sha256": str(i), "path": f"/m/{i}.jpg"} for i in range(8)],
+        "more": [{"sha256": "x", "path": "/m/more.jpg"}, {"sha256": "nopath"}],
+        "photos2": [{"sha256": str(i), "path": f"/m/b{i}.jpg"} for i in range(8)],
+        "text": "не фото"})
+    paths = views.task_photos(conn, t["id"])
+    assert len(paths) == 12 and all(str(p).startswith("/m/") for p in paths)
+    assert "/m/more.jpg" in map(str, paths) and "/m/nopath" not in map(str, paths)
+    assert views.task_photos(conn, mk(conn, cfg)["id"]) == []
+    assert views.task_photos(conn, "tsk_net") == []
+
+
+# ---------------------------------------------------------------------------------------------- T27
+
+def _draft(conn):
+    return make_draft(conn, inline={
+        "title": "Проверить вывеску", "brief": "Сфотографируйте вывеску кафе",
+        "slots": [{"name": "photo", "type": "photo", "prompt": "Фото вывески", "min": 1, "max": 1}]})
+
+
+def test_draft_to_dispatcher_by_id_when_config_has_username_r58(db):
+    """R58: HEP_DISPATCHERS=disp (ник), route_to='tg1' (идентификатор того же человека) — диспетчер."""
+    cfg, conn = db
+    draft = _draft(conn)
+    v = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="tg1")["id"])
+    assert v["draft_to_dispatcher"] is True
+
+
+def test_draft_to_dispatcher_by_username_when_config_has_id_r58(db, monkeypatch):
+    cfg, conn = db
+    monkeypatch.setenv("HEP_DISPATCHERS", "tg1")
+    draft = _draft(conn)
+    v = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@disp")["id"])
+    assert v["draft_to_dispatcher"] is True
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    other = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@eve")["id"])
+    assert other["draft_to_dispatcher"] is False
+
+
+def test_history_shows_dispatcher_actions_as_dispatcher_r61(db):
+    """R61: одобрение и отклонение диспетчером (сырой tg<id> в истории) агент видит как «диспетчер»;
+    действия исполнителя, записанные идентификатором, — по-прежнему псевдонимом."""
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    at = "2026-11-13T09:00:00+00:00"
+    approved = mk(conn, cfg, state="accepted", executor_id="tg2", history=[
+        {"state": "pending", "at": at, "actor": AGENT, "note": ""},
+        {"state": "offered", "at": at, "actor": "tg1", "note": "одобрено диспетчером"},
+        {"state": "accepted", "at": at, "actor": "tg2", "note": ""}])
+    assert [h["actor"] for h in view(conn, approved["id"])["history"]] == [AGENT, "диспетчер", ex["alias"]]
+    rejected = mk(conn, cfg, state="rejected", history=[
+        {"state": "pending", "at": at, "actor": AGENT, "note": ""},
+        {"state": "rejected", "at": at, "actor": "tg1", "note": "не годится"}])
+    assert [h["actor"] for h in view(conn, rejected["id"])["history"]] == [AGENT, "диспетчер"]
+
+
+def test_draft_to_dispatcher_ambiguous_username_false_r62(db):
+    """R62: ник совпал у двух зарегистрированных — признак «адресовано диспетчеру» не ставится (как в create)."""
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=9, username="disp", name="Двойник")
+    draft = _draft(conn)
+    assert views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@disp")["id"])[
+        "draft_to_dispatcher"] is False
+    assert views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="tg1")["id"])[
+        "draft_to_dispatcher"] is True

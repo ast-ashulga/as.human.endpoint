@@ -4,10 +4,10 @@ title: Модерация — стоп-лист и очистка подстан
 wave: 2
 stage: 4
 lane: templates
-status: todo
+status: done
 model: haiku
 advisor: false
-owner: ""
+owner: haiku-impl
 depends_on: [T01]
 files: [hep/moderation.py, hep/stoplist.txt, tests/test_moderation.py]
 verify: pytest -q tests/test_moderation.py

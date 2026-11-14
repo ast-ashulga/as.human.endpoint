@@ -4,10 +4,10 @@ title: Бот — слот location (строгий радиус, lenient, жи�
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T11, T13]
 files: [hep/bot/slot_ui/location.py, tests/test_slot_location.py]
 verify: pytest -q tests/test_slot_location.py
@@ -26,7 +26,7 @@ verify: pytest -q tests/test_slot_location.py
 
 ## Правила
 
-- `ask`: `adapter.request_location(chat, "[k/n] <prompt>")`; при `slot.live` добавить подсказку: «Нужна живая трансляция: 📎 → Геопозиция → „Транслировать геопозицию“».
+- `ask`: `adapter.request_location(chat, slot_ui.header(task, idx) + prompt (номер шага не формировать самому и в тестах не проверять, R39))`; при `slot.live` добавить подсказку: «Нужна живая трансляция: 📎 → Геопозиция → „Транслировать геопозицию“».
 - `handle(InLocation)`: значение `{lat, lon, at: iso(date), live}` → `slots.check_value(slot, value, rendered=task.rendered, lenient=cfg.geo_lenient)`:
   - `SlotError` → текст ошибки («Вы в 3,2 км от места, нужно не дальше 1,5 км») и `('stay', None)`;
   - успех → `adapter.remove_keyboard(chat, '📍 Принято: 64 м от места')` (или «📍 Принято» без `near`; при `within: False` и lenient — «📍 Принято с пометкой: вне радиуса») и `('done', value)`.

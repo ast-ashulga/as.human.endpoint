@@ -2,7 +2,7 @@
 
 Каждый модуль экспортирует (contracts.md §9):
     TYPE                                   — тип слота (имя модуля);
-    ask(ctx, task, slot, idx, state)       — показать prompt с номером [k/n] и кнопками;
+    ask(ctx, task, slot, idx, state)       — показать prompt с номером «Шаг k. » (header) и кнопками;
     handle(ctx, task, slot, idx, state, ev) -> ('stay'|'done'|'skip', значение);
     summary(slot, value) -> str            — строка для сводки;
     BUTTON_PREFIX (необязательно)          — префикс callback_data кнопок слота ('ch', 'ck', 'ph'): движок сам
@@ -18,9 +18,9 @@
 
 
 def header(task: dict, idx: int) -> str:
-    """'[2/4] ' — номер слота среди активных на этот момент."""
+    """'Шаг 2. ' — номер шага среди уже показанных, без знаменателя (условные слоты его не фиксируют)."""
     progress = task.get("progress") or {}
-    return f"[{progress.get('k', idx + 1)}/{progress.get('n', idx + 1)}] "
+    return f"Шаг {progress.get('k', idx + 1)}. "
 
 
 def skip_row(task: dict, idx: int) -> list[tuple[str, str]]:

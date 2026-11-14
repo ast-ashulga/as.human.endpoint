@@ -4,10 +4,10 @@ title: Мандат — полный порядок проверок, ledger, ge
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T13]
 files: [hep/core/mandate.py, tests/test_mandate.py]
 verify: pytest -q tests/test_mandate.py

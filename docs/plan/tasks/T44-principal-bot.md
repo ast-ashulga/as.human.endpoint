@@ -4,11 +4,11 @@ title: Бот — приёмка принципалом (task.submitted, кно�
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
-depends_on: [T12, T24, T25]
+owner: sonnet-impl
+depends_on: [T12, T24, T25, T26]
 files: [hep/bot/principal.py, tests/test_principal_bot.py]
 verify: pytest -q tests/test_principal_bot.py
 ---

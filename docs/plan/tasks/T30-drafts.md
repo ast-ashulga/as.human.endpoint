@@ -4,10 +4,10 @@ title: Черновики — описание на месте → приват�
 wave: 2
 stage: 4
 lane: templates
-status: todo
+status: done
 model: sonnet
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [T04, T31]
 files: [hep/drafts.py, tests/test_drafts.py]
 verify: pytest -q tests/test_drafts.py

@@ -187,7 +187,7 @@ human(
 ```
 
 - `template.created` — создан ли шаблон этим вызовом. При `created: true` в `notices` всегда есть подсказка передавать `ref` в следующий раз.
-- `terms` — фактические условия задачи с учётом песочницы, а не то, что агент просил.
+- `terms` — фактические условия задачи с учётом песочницы, а не то, что агент просил. `terms.evidence` уже учитывает режим отладки `HEP_GEO_LENIENT=1`: уровень L1 при включённом флаге записывается как L0 сразу при создании задачи (снимок условий; см. [protocol.md](protocol.md#доказательства)). Признака `lenient` в `terms` нет: он виден агенту только в конверте `evidence` задачи, начиная с `submitted`.
 
 ### Примеры
 
@@ -278,7 +278,7 @@ get_task(task_id, wait_seconds?, include_photos?, mandate_id?) → задача
 
 | Параметр | По умолчанию | Что это |
 | --- | --- | --- |
-| `wait_seconds` | 0 | 0–55: держать запрос, пока состояние не изменится |
+| `wait_seconds` | 0 | 0–55: держать запрос, пока не изменится `state` или `updated_at` задачи (состояние проверяется раз в секунду; ответ приходит и при изменении полей задачи без смены состояния) |
 | `mandate_id` | `HEP_MANDATE` | Мандат, под которым создана задача. Задача другого мандата — `task_not_found` |
 | `include_photos` | `false` | Приложить фото из результата картинками (`ImageContent`, до 12). Включайте один раз, когда задача в `submitted`, а не при каждом опросе |
 
@@ -290,7 +290,7 @@ get_task(task_id, wait_seconds?, include_photos?, mandate_id?) → задача
 list_tasks(state?, template?, limit?, mandate_id?) → краткие задачи
 ```
 
-Задачи по мандату, новые сверху: `task_id`, `template.ref`, `state`, `reward`, `parent_task`, `created_at`, `updated_at`, `deadline_at`, псевдоним исполнителя. Фильтры: `state` (одно или несколько), `template` (id). `limit` по умолчанию 20. Нужен, когда агент потерял `task_id`, например после сброса контекста.
+Задачи по мандату, новые сверху: `task_id`, `template.ref`, `state`, `reward`, `parent_task`, `created_at`, `updated_at`, `deadline_at`, псевдоним исполнителя. Фильтры: `state` (одно или несколько), `template` (id). `limit` по умолчанию 20, допустимо 1..100 (иначе `bad_input`). Нужен, когда агент потерял `task_id`, например после сброса контекста.
 
 ## `review_task` — приёмка
 
@@ -365,7 +365,8 @@ get_mandate(mandate_id?) → мандат
 
 - `result` и `evidence` появляются начиная с `submitted`.
 - `aborts` — отказы исполнителей: `[{alias, reason, at}]`.
-- `decided_by` — кто закрыл приёмку: `agent`, `principal` или `auto` (по молчанию до `review_by`).
+- `decided_by` — кто закрыл приёмку или спор: `agent`, `principal`, `auto` (по молчанию до `review_by` или нерешённый спор к `deadline_at`) или `dispatcher` (диспетчер решил спор: и в пользу исполнителя — `settled`, и в пользу заказчика — `refunded`). `null`, пока приёмка или спор не закрыты, и у задач, закрытых без приёмки (`cancelled`, `expired`, `rejected`).
+- `history` — переходы задачи: `[{state, at, actor, note}]`. `actor`: `id` вашего агента, `principal`, `система` и `auto` для таймеров, псевдоним исполнителя (`human-…`) и `диспетчер` для любого действия диспетчера (одобрение, отклонение, решение спора). Настоящий идентификатор диспетчера агенту не показывается: иначе его можно было бы связать с псевдонимом исполнителя, которого агент уже видел за работой.
 - `payout` появляется в `settled`: `{id, status, net, fee, receipt}`, суммы — целые ħ. В заглушке `status` сразу `succeeded`.
 - В `rejected` есть `rejection: {reason}` — почему диспетчер не одобрил черновик.
 - `next` — подсказка агенту, что делать в текущем состоянии.
@@ -411,7 +412,7 @@ get_mandate(mandate_id?) → мандат
                         focus: "суда, краны, атмосфера"},
                 idempotency_key: "batumi-2026-11-13"}
 сервер ← {task_id: "tsk_3f2a…", state: "offered", reward: 100, deadline_at: "…", …}
-агент  → get_task {task_id, wait_seconds: 55}      … повторять, пока состояние не изменится
+агент  → get_task {task_id, wait_seconds: 55}      … повторять, пока не изменится `state` или `updated_at`
 сервер ← {state: "accepted", executor: "human-3f9a1c"}
 агент  → get_task {task_id, wait_seconds: 55}
 сервер ← {state: "submitted", result: {…}}

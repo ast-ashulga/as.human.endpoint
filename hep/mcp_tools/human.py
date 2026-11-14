@@ -50,6 +50,7 @@ TOOLS: list[Tool] = [
                                                                       "возвращает ту же задачу."},
             },
             "required": ["template"],
+            "additionalProperties": False,
         },
         handler=_human,
     )

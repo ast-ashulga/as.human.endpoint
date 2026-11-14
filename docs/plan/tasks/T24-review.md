@@ -4,11 +4,11 @@ title: Приёмка — accept, redo, dispute (агент и принципа�
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: done
 model: sonnet
 advisor: true
-owner: ""
-depends_on: [T13]
+owner: sonnet-impl
+depends_on: [T13, T20]
 files: [hep/core/review.py, tests/test_review.py]
 verify: pytest -q tests/test_review.py
 ---

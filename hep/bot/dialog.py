@@ -5,7 +5,8 @@
     {task_id, phase: 'slots' | 'summary', index, answers, scratch, await}
 `index` — номер текущего слота среди активных (`slots.active_slots` по уже данным ответам); он же `slot_idx` в
 `callback_data`. `scratch[имя слота]` — то, что слот положил в `state`; пустое не хранится. Поле `await` принадлежит
-`Ctx.expect_text` (T10) — движок его только сохраняет (кроме `start`, который его сбрасывает).
+`Ctx.expect_text` (T10) — движок его только сохраняет, в том числе при старте и рестарте диалога (R57: ожидание
+другой роли не теряется); старт снимает лишь `abort_other` той же задачи.
 
 Авторизация (R17/R19): диалог принадлежит исполнителю, чей это документ; на каждый ввод и каждую кнопку задание
 перепроверяется через `core.my_tasks` (только свои, `accepted`) — чужому и закрытому заданию текст не показывается.
@@ -27,7 +28,9 @@ from importlib import import_module
 
 from hep import clock, core, slots, store
 from hep.bot.adapter import InButton, InLocation
+from hep.bot import app
 from hep.bot.app import callback
+from hep.bot.slot_ui import one_line
 from hep.errors import HepError
 from hep.slots import SlotError
 
@@ -45,6 +48,7 @@ TEXT_SUBMITTED = ("📤 Сдано! Заказчик проверит до {revi
                   "Награду пришлю сюда")
 TEXT_REDO = "✏️ Заказчик просит доработать: {comment}"
 TEXT_TAKEN = "✅ Задание у вас в работе."
+TEXT_WAITING = "Жду {what} по „{title}“ — ✖️ Отмена"
 TEXT_UNSUPPORTED = ("Слот «{name}» типа {type} бот пока не умеет, так что это задание здесь не выполнить. "
                     "Откажитесь от него командой /abort")
 
@@ -216,6 +220,12 @@ def _intro(ctx, view: dict, header: str | None) -> str:
     return "\n".join(lines)
 
 
+def _summary_label(slot: dict) -> str:
+    """Подпись слота в сводке: первая строка prompt, не длиннее 40 знаков («…» при обрезке); пустой prompt — имя."""
+    first = (slot.get("prompt") or "").strip().split("\n")[0]
+    return one_line(first, 40) if first else slot["name"]
+
+
 def _summary(view: dict, dlg: dict) -> tuple[str, list]:
     lines = ["Проверьте ответы:"]
     for slot in slots.active_slots(view["slots"], dlg["answers"]):
@@ -225,7 +235,7 @@ def _summary(view: dict, dlg: dict) -> tuple[str, list]:
             text = ui.summary(slot, dlg["answers"][name]) if ui else str(dlg["answers"][name])
         else:
             text = "—"
-        lines.append(f"• {name}: {text}")
+        lines.append(f"• {_summary_label(slot)}: {text}")
     lines += ["", TEXT_CONFIRM]
     task_id = view["task_id"]
     return "\n".join(lines), [[("📤 Сдать", f"sub:{task_id}"), ("↩️ Заново", f"rst:{task_id}")]]
@@ -255,11 +265,35 @@ def _show(ctx, dlg: dict, view: dict) -> None:
 
 
 def _begin(ctx, view: dict, header: str | None = None) -> None:
-    dlg = {"task_id": view["task_id"], "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "await": None}
+    """Новый диалог по задаче. Чужое ожидание текста (`await`) сохраняется (R57); снимается только ожидание причины
+    отказа («Другое») от этой же задачи. Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена»
+    (R63a): следующий текст уйдёт ему, а не в слот."""
+    task_id = view["task_id"]
+    dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}}
     with store.tx(ctx.conn):
-        store.doc_put(ctx.conn, "dialog", ctx.executor["id"], dlg)
+        wait = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("await")
+        if (isinstance(wait, dict) and wait.get("kind") == "abort_other"
+                and (wait.get("payload") or {}).get("task_id") == task_id):
+            wait = None
+        store.doc_put(ctx.conn, "dialog", ctx.executor["id"], {**dlg, "await": wait})
     ctx.reply(_intro(ctx, view, header))
     _show(ctx, dlg, view)
+    _remind_wait(ctx, wait)
+
+
+def _remind_wait(ctx, wait) -> None:
+    """«Жду <что> по „<задание>“ — ✖️ Отмена» с кнопкой отмены этого ожидания (её обработчик — модуль ожидания)."""
+    flow = app.WAIT_FLOWS.get(wait.get("kind")) if isinstance(wait, dict) else None
+    payload = wait.get("payload") if isinstance(wait, dict) else None
+    task_id = payload.get("task_id") if isinstance(payload, dict) else None
+    if flow is None or not isinstance(task_id, str) or app.wait_expired(payload):
+        return
+    try:
+        title = core.executor_view(ctx.conn, task_id)["title"] or "Задание"
+    except HepError:
+        title = "Задание"
+    ctx.reply(TEXT_WAITING.format(what=flow["what"], title=title),
+              [[("✖️ Отмена", flow["cancel"].format(task_id=task_id))]])
 
 
 # --- публичный интерфейс ---------------------------------------------------------------------------------------------
@@ -274,7 +308,8 @@ def _start(ctx, task_id, header: str | None) -> None:
 
 def start(ctx, task_id) -> None:
     """Начать диалог по взятой (accepted) задаче этого исполнителя: интро (задание целиком, срок) и первый слот.
-    Прежний прогресс сбрасывается. Чужая или недоступная задача — «Задание уже недоступно»."""
+    Прежний прогресс сбрасывается, ожидание текста другой роли — нет (R57). Чужая или недоступная задача —
+    «Задание уже недоступно»."""
     _start(ctx, task_id, None)
 
 
@@ -375,7 +410,7 @@ def _parts(ctx, n_min: int, n_max: int | None = None) -> list[str]:
 
 def _slot_button(ctx) -> tuple[dict, dict, dict]:
     """Кнопка слота `<prefix>:<task_id>:<idx>[:…]`: диалог тот же, фаза slots, индекс — текущий."""
-    parts = _parts(ctx, 3, 4)
+    parts = _parts(ctx, 3, 5)
     if not parts[2].isdigit():
         raise _Stop(TEXT_STALE)
     dlg, view = _resolve(ctx, parts[1])

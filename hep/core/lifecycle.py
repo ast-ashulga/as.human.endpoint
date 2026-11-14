@@ -1,12 +1,12 @@
-"""take, submit, cancel_task, available_tasks, my_tasks (T14 — скелет); hide, abort, переназначение,
-истечение — T23.
+"""Жизненный цикл на стороне исполнителя (T14 скелет, T23): take, hide, abort, submit, cancel_task,
+available_tasks, my_tasks; нижний уровень для таймеров (T22): timeout, requeue, expire.
 
 Публичные функции открывают транзакцию сами; в начале — `timers.apply_due`. Задача всегда
 загружается внутри той же транзакции, в которой меняется (R16); состояние меняет только
 `_task.transition` / `finish_*`. Ошибки исполнителю: `task_unavailable` (уже не доступна),
 `executor_busy`, `forbidden`, `bad_result`; агенту: `task_not_found`, `too_late`.
 """
-from hep import clock, slots, store
+from hep import clock, slots, store, templates
 from hep.config import load_config
 from hep.core import _task, deadlines, events, executors, mandate, timers, views
 from hep.errors import HepError
@@ -26,11 +26,13 @@ def _actor(executor: dict) -> str:
 def cancel_task(conn, *, agent_id, task_id, reason, mandate_id=None) -> dict:
     """Отмена агентом из pending/offered/accepted, пока результат ни разу не сдавался; иначе `too_late`.
     Деньги возвращаются принципалу (`finish_refund`), взявший исполнитель получает `task.cancelled`.
-    Повторная отмена уже отменённой задачи возвращает её вид."""
+    Повторная отмена уже отменённой задачи возвращает её вид. Мандат — `load_owned` (R23): отозванный или
+    истёкший мандат не мешает отменить свою открытую задачу."""
     if not isinstance(reason, str) or not reason.strip():
         raise HepError("bad_input", "reason: нужна причина отмены")
     with store.tx(conn):
-        m = mandate.load_checked(conn, mandate_id, agent_id)
+        m = mandate.load_owned(conn, mandate_id, agent_id)
+        _task.load_for_mandate(conn, task_id, m["id"])      # чужая/неизвестная — task_not_found до таймеров (R45)
         timers.apply_due(conn, task_id)
         task = _task.load_for_mandate(conn, task_id, m["id"])
         if task["state"] == "cancelled":
@@ -88,13 +90,17 @@ def take(conn, *, executor_id, task_id, cfg=None) -> dict:
             raise HepError("forbidden", "Для этого задания нужны навыки, которых у вас нет")
         if task.get("route_to") and not executors.handle_matches(executor, task["route_to"]):
             raise HepError("forbidden", "Это задание адресовано другому исполнителю")
-        if executors.busy_task(conn, executor_id):
+        busy = executors.busy_task(conn, executor_id)
+        if busy and busy != task_id:
             raise HepError("executor_busy", "У вас уже есть задание в работе")
         now = clock.now()
-        sla = views.template_of(conn, task)["content"]["sla"]
+        record = views.template_of(conn, task)
         task["executor_id"] = executor_id
-        task["complete_by"] = deadlines.complete_by(now, sla, task["work_by"])
+        task["complete_by"] = deadlines.complete_by(now, record["content"]["sla"], task["work_by"])
         _task.transition(conn, task, "accepted", actor=_actor(executor), expect="offered")
+        if record["status"] == "draft" and executors.is_dispatcher(executor, cfg):
+            # черновик, который взял диспетчер, считается проверенным (protocol.md, правила переходов)
+            templates.set_status(conn, record["id"], record["version"], screened=True)
         return views.view_for_executor(conn, task)
 
 
@@ -127,9 +133,119 @@ def submit(conn, *, executor_id, task_id, result, cfg=None) -> dict:
 
 
 def hide(conn, *, executor_id, task_id) -> dict:
-    raise NotImplementedError
+    """«Скрыть» предложение (только `offered`, иначе `task_unavailable`). Адресат адресной задачи →
+    `expire` («отказался адресат», без рассылки — R59): предложить её больше некому; любой другой —
+    добавляется в `excluded` (без дублей), задача ему больше не предлагается. Возвращает {task_id, state}."""
+    with store.tx(conn):
+        timers.apply_due(conn, task_id)
+        task = _task.load(conn, task_id)
+        if task is None or task["state"] != "offered":
+            raise _unavailable(task_id)
+        executor = executors.get_executor(conn, executor_id) or {"id": executor_id}
+        if task.get("route_to") and executors.handle_matches(executor, task["route_to"]):
+            # адресат уже получил «Скрыто»: «срок вышел» ему не нужен, другим задачу не предлагали (R59)
+            expire(conn, task, "отказался адресат", recipients=[])
+        elif executor_id not in (task.get("excluded") or []):
+            task["excluded"] = [*(task.get("excluded") or []), executor_id]
+            _task.save(conn, task)
+        return {"task_id": task["id"], "state": task["state"]}
 
 
 def abort(conn, *, executor_id, task_id, reason, cfg=None) -> str:
-    """'returned' | 'closed' | 'requeued'."""
-    raise NotImplementedError
+    """Отказ исполнителя от взятой задачи. Причина обязательна (`bad_input`); задача `accepted`
+    (иначе `task_unavailable`) этого исполнителя (иначе `forbidden`). Запись в `aborts`, событие
+    `task.aborted {reason}`, затем первое подходящее правило (`_after_abort`).
+    Возвращает 'returned' | 'closed' | 'requeued'."""
+    if not isinstance(reason, str) or not reason.strip():
+        raise HepError("bad_input", "reason: нужна причина отказа")
+    cfg = cfg or load_config()
+    with store.tx(conn):
+        timers.apply_due(conn, task_id)
+        task = _task.load(conn, task_id)
+        if task is None or task["state"] != "accepted":
+            raise _unavailable(task_id)
+        if task.get("executor_id") != executor_id:
+            raise HepError("forbidden", "Это задание выполняет другой исполнитель")
+        _record_abort(conn, task, reason)
+        events.emit(conn, "task.aborted", task, {"reason": reason}, cfg=cfg)
+        return _after_abort(conn, task, cfg)
+
+
+def timeout(conn, task: dict) -> str:
+    """Для таймеров (T22): вышел `complete_by` у задачи `accepted` — то же, что `abort` с причиной
+    «срок вышел», но событие `task.timeout {outcome}` вместо `task.aborted`. Получатель — исполнитель,
+    вычисляется до того, как `executor_id` обнуляется (R16). Нижний уровень: транзакция вызывающего,
+    `timers.apply_due` не вызывает (его вызывает T22). Возвращает исход."""
+    if task.get("state") != "accepted" or not task.get("executor_id"):
+        raise _unavailable(task.get("id"))
+    recipient = task["executor_id"]
+    _record_abort(conn, task, "срок вышел")
+    outcome = _after_abort(conn, task, None)
+    events.emit(conn, "task.timeout", task, {"outcome": outcome}, recipients=[recipient])
+    return outcome
+
+
+def requeue(conn, task: dict, cfg=None) -> None:
+    """Вернуть взятую задачу в очередь: исполнитель — в `excluded`, `executor_id = NULL`. После двух
+    переназначений (`reassign_count >= 2`) — `expire`. Иначе `offered`, `reassign_count += 1`,
+    новый `accept_by` от текущего момента, событие `task.offered`. Транзакция вызывающего."""
+    executor_id = task.get("executor_id")
+    actor = _actor(executors.get_executor(conn, executor_id) or {}) if executor_id else "система"
+    if executor_id and executor_id not in (task.get("excluded") or []):
+        task["excluded"] = [*(task.get("excluded") or []), executor_id]
+    task["executor_id"] = None
+    task["complete_by"] = None
+    if (task.get("reassign_count") or 0) >= 2:
+        # задачу брали: исполнитель уже знает (ответ на abort или task.timeout), рассылка
+        # «невзятой» задачи по адресатам предложения здесь не нужна (R46)
+        expire(conn, task, "исчерпаны переназначения", recipients=[])
+        return
+    now = clock.now()
+    sla = views.template_of(conn, task)["content"]["sla"]
+    task["reassign_count"] = (task.get("reassign_count") or 0) + 1
+    task["offered_at"] = clock.iso(now)
+    task["accept_by"] = deadlines.accept_by(now, sla, task["work_by"])
+    _task.transition(conn, task, "offered", actor=actor, note="переназначение", expect="accepted")
+    events.emit(conn, "task.offered", task, {}, cfg=cfg)
+
+
+def expire(conn, task: dict, note: str, *, recipients: list[str] | None = None) -> dict:
+    """Закрыть задачу как `expired` с возвратом денег (`_task.finish_refund`; из pending | offered |
+    accepted). `executor_id` не трогает: если он есть, исполнитель получает `task.expired`.
+    `recipients=None` — получатели по таблице (T25); после abort/timeout взятой задачи — `[]` (R46)."""
+    return _task.finish_refund(conn, task, to="expired", actor="система", note=note, recipients=recipients)
+
+
+def _record_abort(conn, task: dict, reason: str) -> None:
+    executor_id = task["executor_id"]
+    executor = executors.get_executor(conn, executor_id) or {}
+    task["aborts"] = [*(task.get("aborts") or []), {
+        "executor_id": executor_id, "alias": executor.get("alias"), "reason": reason,
+        "at": clock.iso(clock.now())}]
+    _task.save(conn, task)
+
+
+def _after_abort(conn, task: dict, cfg) -> str:
+    """Первое подходящее правило отказа (protocol.md): 1) результат уже сдавался → `submitted` с прежним
+    результатом, доработок больше нет, `review_by` заново → 'returned'; 2) адресная или `work_by` уже прошёл
+    (R60: переназначать некуда — новый `accept_by` был бы в прошлом) → `expired` → 'closed';
+    3) иначе `requeue` → 'requeued' (или 'closed', если переназначения исчерпаны и задача закрыта)."""
+    executor = executors.get_executor(conn, task["executor_id"]) or {}
+    if task.get("ever_submitted"):
+        content = views.template_of(conn, task)["content"]
+        task["redo_count"] = max(int(content.get("redo_limit") or 0), task.get("redo_count") or 0)
+        task["review_by"] = deadlines.review_by(clock.now(), content["sla"], task["deadline_at"])
+        task["complete_by"] = None
+        _task.transition(conn, task, "submitted", actor=_actor(executor),
+                         note="отказ во время доработки: прежний результат", expect="accepted")
+        return "returned"
+    work_over = clock.now() >= clock.parse_iso(task["work_by"])
+    if task.get("route_to") or work_over:
+        task["executor_id"] = None
+        task["complete_by"] = None
+        # задачу брали: исполнитель уже знает (ответ на abort или task.timeout) — без рассылки (R46)
+        expire(conn, task, "отказался адресат" if task.get("route_to") else "срок выполнения вышел",
+               recipients=[])
+        return "closed"
+    requeue(conn, task, cfg)
+    return "requeued" if task["state"] == "offered" else "closed"

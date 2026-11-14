@@ -8,7 +8,7 @@ status: todo
 model: haiku
 advisor: false
 owner: ""
-depends_on: [T50, T51, T45, T46]
+depends_on: [T50, T51, T45, T46, T29, T27, T48]
 files: [README.md, docs/implementation-plan.md, examples/cursor-mcp.json, examples/agent-playbook.md, .env.example, CLAUDE.md]
 verify: python3 docs/plan/board.py --check
 ---

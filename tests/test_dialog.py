@@ -5,6 +5,7 @@
 import importlib
 import json
 import logging
+import re
 import sys
 
 import pytest
@@ -189,12 +190,12 @@ def test_review_merge_merged_path(bot, adapter, env, cfg, started, tid, dialog):
     first = adapter.texts(CHAT)
     assert any("Повтор заказа из истории" in t and "Ревью и мерж" in t for t in first)   # задание целиком
     assert any("Сдать до" in t for t in first)                                           # срок
-    assert "[1/1]" in last(adapter) and "Ваше решение по MR?" in last(adapter)
+    assert "Шаг 1. " in last(adapter) and "Ваше решение по MR?" in last(adapter)
     assert button_data(adapter) == [f"ch:{tid}:0:0", f"ch:{tid}:0:1", f"ch:{tid}:0:2"]
     assert [lbl for lbl, _ in adapter.buttons(CHAT)][0] == "✅ Смержил"
 
     press(bot, adapter, f"ch:{tid}:0:0")
-    assert "[2/2]" in last(adapter) and "ссылку на merge-коммит" in last(adapter)
+    assert "Шаг 2. " in last(adapter) and "ссылку на merge-коммит" in last(adapter)
     assert dlg(env)["answers"] == {"decision": "merged"} and dlg(env)["index"] == 1
 
     say(bot, adapter, "abc")                                    # отклонён, слот тот же
@@ -229,7 +230,7 @@ def test_validation_retry_relays_russian_error(bot, adapter, env, started, tid):
 
 def test_when_skips_inactive(bot, adapter, env, started, tid):
     press(bot, adapter, f"ch:{tid}:0:1")                        # changes
-    assert "Что поправить?" in last(adapter) and "[2/2]" in last(adapter)
+    assert "Что поправить?" in last(adapter) and "Шаг 2. " in last(adapter)
     say(bot, adapter, "коротко")
     assert last(adapter) == "Нужно не меньше 20 символов, сейчас 7"
     assert dlg(env)["index"] == 1
@@ -237,7 +238,7 @@ def test_when_skips_inactive(bot, adapter, env, started, tid):
     assert dlg(env)["phase"] == "summary"
     texts = "\n".join(adapter.texts(CHAT))
     assert "ссылку на merge-коммит" not in texts and "Почему отклоняете" not in texts
-    assert "decision" in last(adapter) and "comments" in last(adapter)
+    assert "Ваше решение по MR?" in last(adapter) and "Что поправить?" in last(adapter)
     press(bot, adapter, f"sub:{tid}")
     assert task_row(env, tid)["result"] == {
         "decision": "changes", "comments": "Поправьте обработку ошибок в сервисе заказов."}
@@ -279,7 +280,7 @@ def test_resume_repeats_current_question(dialog, bot, adapter, env, cfg, started
     before = len(adapter.outbox)
     dialog.resume(ctx_for(env, adapter, cfg))
     assert len(adapter.outbox) == before + 1
-    assert "[2/2]" in last(adapter) and "ссылку на merge-коммит" in last(adapter)
+    assert "Шаг 2. " in last(adapter) and "ссылку на merge-коммит" in last(adapter)
     assert dlg(env)["index"] == 1
 
 
@@ -305,7 +306,7 @@ def test_restart_button_clears_answers(bot, adapter, env, started, tid):
     press(bot, adapter, f"rst:{tid}")
     d = dlg(env)
     assert d["answers"] == {} and d["index"] == 0 and d["phase"] == "slots" and d["scratch"] == {}
-    assert "[1/1]" in last(adapter) and "Ваше решение по MR?" in last(adapter)
+    assert "Шаг 1. " in last(adapter) and "Ваше решение по MR?" in last(adapter)
     assert task_row(env, tid)["state"] == "accepted"
     say(bot, adapter, "что-то")                                 # текст на choice: подсказка
     assert last(adapter).startswith("Выберите вариант кнопкой")
@@ -512,13 +513,43 @@ def test_start_redo_header(dialog, adapter, env, cfg, tid):
     assert dlg(env)["index"] == 0 and dlg(env)["task_id"] == tid
 
 
-def test_await_preserved_by_engine_writes(bot, adapter, env, started, tid):
+def test_step_header_has_no_total(bot, adapter, env, started, tid):
+    assert last(adapter).startswith("Шаг 1. ") and "Ваше решение по MR?" in last(adapter)
+    press(bot, adapter, f"ch:{tid}:0:0")                        # merge_url появился условно
+    assert last(adapter).startswith("Шаг 2. ") and "Пришлите ссылку" in last(adapter)
+    assert not any(re.search(r"\[\d+/\d+\]|Шаг \d+/\d+", t) for t in adapter.texts(CHAT))
+
+
+def test_summary_uses_prompt_not_slot_name(bot, adapter, env, started, tid):
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    summary = last(adapter)
+    assert "• Ваше решение по MR?: ✅ Смержил" in summary
+    assert "decision:" not in summary and "merge_url:" not in summary
+
+
+def test_summary_long_prompt_truncated(dialog, bot, adapter, env, cfg):
+    long = "Пришлите ссылку на merge-коммит или смерженный MR, пожалуйста, сразу после слияния"
+    patch_template(env, lambda c: c["slots"][1].update(prompt=long))
+    tid = make_task(env, cfg)
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    summary = last(adapter)
+    assert f"• {long[:40]}…: {URL_OK}" in summary
+    assert long not in summary
+
+
+def test_await_preserved_by_engine_writes(bot, adapter, env, started, tid, monkeypatch):
+    # R63: кнопка чужого потока сбрасывает ожидание в маршрутизаторе — берём вид, чей поток включает `ch:`,
+    # чтобы проверить именно записи движка
+    monkeypatch.setitem(app.WAIT_FLOWS, "engine_test", {"what": "тест", "cancel": "x:{task_id}", "buttons": {"ch": set()}})
     d = dlg(env)
-    d["await"] = {"kind": "abort_other", "payload": {"task_id": tid}}
+    d["await"] = {"kind": "engine_test", "payload": {"task_id": tid}}
     with store.tx(env):
         store.doc_put(env, "dialog", EX, d)
     press(bot, adapter, f"ch:{tid}:0:0")
-    assert dlg(env)["await"] == {"kind": "abort_other", "payload": {"task_id": tid}}
+    assert dlg(env)["await"] == {"kind": "engine_test", "payload": {"task_id": tid}}
 
 
 def test_expect_text_doc_then_start_overwrites(dialog, adapter, env, cfg, tid):
@@ -527,6 +558,19 @@ def test_expect_text_doc_then_start_overwrites(dialog, adapter, env, cfg, tid):
     assert dlg(env) == {"await": {"kind": "abort_other", "payload": {"task_id": tid}}}
     dialog.start(ctx, tid)
     assert dlg(env)["task_id"] == tid and dlg(env)["await"] is None
+
+
+@pytest.mark.parametrize("kind", ["principal_comment", "reject_reason", "abort_other"])
+def test_start_keeps_foreign_wait(dialog, adapter, env, cfg, tid, kind):
+    """R57: старт и рестарт диалога (в т. ч. доработка из уведомления) не уничтожают ожидание текста другой роли;
+    `abort_other` другой задачи — тоже чужое."""
+    ctx = ctx_for(env, adapter, cfg)
+    wait = {"kind": kind, "payload": {"task_id": "tsk_other", "until": "2099-01-01T00:00:00+00:00"}}
+    ctx.expect_text(kind, wait["payload"])
+    dialog.start(ctx, tid)
+    assert dlg(env)["task_id"] == tid and dlg(env)["await"] == wait
+    dialog.start_redo(ctx, tid, "доработайте")
+    assert dlg(env)["await"] == wait
 
 
 # --- необязательный слот и неподдерживаемые типы -----------------------------------------------------------
@@ -545,11 +589,11 @@ def test_optional_skip_button(bot, adapter, env, cfg):
     dialog.start(ctx, tid)
     press(bot, adapter, f"ch:{tid}:0:0")
     say(bot, adapter, URL_OK)
-    assert "[3/3]" in last(adapter) and "Заметка?" in last(adapter)
+    assert "Шаг 3. " in last(adapter) and "Заметка?" in last(adapter)
     assert [(lbl, d) for lbl, d in adapter.buttons(CHAT)] == [("⏭ Пропустить", f"sk:{tid}:2")]
     press(bot, adapter, f"sk:{tid}:2")
     assert dlg(env)["phase"] == "summary" and "note" not in dlg(env)["answers"]
-    assert "note: —" in last(adapter)
+    assert "Заметка?: —" in last(adapter)
     press(bot, adapter, f"sub:{tid}")
     assert task_row(env, tid)["result"] == {"decision": "merged", "merge_url": URL_OK}
 
