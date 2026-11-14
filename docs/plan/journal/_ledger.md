@@ -25,3 +25,4 @@
 - 2026-11-14  T20 ревью (sonnet): Approved, 0 Critical/Important; слит, done. В contracts §8 дописаны available_now при незаданных лимитах и смысл telegram_connected. Мелочь: тест load_owned на expired+чужой агент — отложено.
 - 2026-11-14  Выданы T23 opus-impl, T24 sonnet-impl (база 117a52b)
 - 2026-11-14  T25 BLOCKED: 3 теста этапа 1 закрепляли поведение до R35 → R40 (только доставленные предложения; T25 правит test_offers.py::test_stale_offer_after_cancel). Fix round 1. T32 impl done 6f849cb (624 passed) → ревью. Выдана T26 sonnet-impl.
+- 2026-11-14  T25 fix 1 fd0d3f4 (622 passed) → ревью. Выдана T40 sonnet-impl.
