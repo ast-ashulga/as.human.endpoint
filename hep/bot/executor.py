@@ -19,7 +19,7 @@ import logging
 
 from hep import clock, core, haatpay, store
 from hep.bot import app, dialog
-from hep.bot.app import MAX_TEXT, awaiting, callback, command, wait_buttons
+from hep.bot.app import MAX_TEXT, awaiting, callback, command, wait_flow
 from hep.errors import HepError
 
 log = logging.getLogger("hep.bot")
@@ -58,7 +58,9 @@ TEXT_STALE = "Это уже неактуально"
 TEXT_NO_PENALTY = "Штрафа нет"
 ABORT_REASONS = ("Не успеваю", "Не могу попасть на место", "Задание непонятно", "Другое")
 ABORT_OTHER = len(ABORT_REASONS) - 1
-wait_buttons("abort_other", "abr", "abort")      # R63: прочие кнопки сбрасывают ожидание причины отказа
+# R63/R63a: ожидание держат только abr:/abort: той же задачи, кроме причины кнопкой (отказ состоялся)
+wait_flow("abort_other", what="причину отказа", cancel="abr:{task_id}:x",
+          buttons={"abr": tuple(str(i) for i in range(len(ABORT_REASONS) - 1)), "abort": ()})
 
 ABORT_OUTCOMES = {
     "returned": "Задание вернулось заказчику с вашим прежним результатом",

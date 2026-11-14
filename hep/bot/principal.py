@@ -17,7 +17,7 @@ import logging
 
 from hep import clock, core, store
 from hep.bot import app, dialog
-from hep.bot.app import awaiting, callback, command, renderer, wait_buttons
+from hep.bot.app import awaiting, callback, command, renderer, wait_flow
 from hep.bot.slot_ui import one_line
 from hep.core import _task, events, views
 from hep.errors import HepError
@@ -40,7 +40,8 @@ TEXT_RETRY = "Не получилось отправить решение, на�
 
 ACTIONS = {"acc": "accept", "redo": "redo", "disp": "dispute", "cancel": "cancel"}
 
-wait_buttons("principal_comment", "pr")          # R63: прочие кнопки сбрасывают ожидание комментария
+# R63/R63a: ожидание держат только pr: той же задачи, кроме «Принять» (окончательное решение)
+wait_flow("principal_comment", what="комментарий", cancel="pr:{task_id}:cancel", buttons={"pr": ("acc",)})
 
 
 # --- сообщение о сданном результате --------------------------------------------------------------------------------

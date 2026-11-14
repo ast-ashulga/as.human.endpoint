@@ -543,7 +543,7 @@ def test_summary_long_prompt_truncated(dialog, bot, adapter, env, cfg):
 def test_await_preserved_by_engine_writes(bot, adapter, env, started, tid, monkeypatch):
     # R63: кнопка чужого потока сбрасывает ожидание в маршрутизаторе — берём вид, чей поток включает `ch:`,
     # чтобы проверить именно записи движка
-    monkeypatch.setitem(app.WAIT_BUTTONS, "engine_test", {"ch"})
+    monkeypatch.setitem(app.WAIT_FLOWS, "engine_test", {"what": "тест", "cancel": "x:{task_id}", "buttons": {"ch": set()}})
     d = dlg(env)
     d["await"] = {"kind": "engine_test", "payload": {"task_id": tid}}
     with store.tx(env):

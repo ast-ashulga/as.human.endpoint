@@ -17,8 +17,9 @@
 `until = wait_until()` (10 минут, `wait_expired`); просроченное ожидание обработчик снимает и отдаёт текст в
 `dialog.on_input`. Любая команда (до проверки роли) и каждая «✖️ Отмена» сбрасывают ожидание через `drop_wait`;
 «Отменено» отвечают, только если ожидание действительно было снято, иначе «Кнопка устарела». Каждый вид ожидания
-объявляет префиксы кнопок своего потока (`wait_buttons`, R63): кнопка с чужим префиксом сначала сбрасывает ожидание
-(молча, `ctx.dropped_wait = True`), потом обрабатывается как обычно.
+объявляет свой поток (`wait_flow`, R63/R63a): ожидание переживает только кнопку своего потока по той же задаче
+(`data.split(':')[1] == payload['task_id']`), и не окончательное решение. Любая другая кнопка сначала сбрасывает
+ожидание (молча, `ctx.dropped_wait = True`), потом обрабатывается как обычно.
 """
 import logging
 import sqlite3
@@ -48,7 +49,7 @@ COMMANDS: dict[str, tuple] = {}      # name → (handler, role)
 CALLBACKS: dict[str, object] = {}    # prefix → handler
 AWAITING: dict[str, object] = {}     # kind → handler
 RENDERERS: dict[str, object] = {}    # kind → handler
-WAIT_BUTTONS: dict[str, set] = {}    # вид ожидания → префиксы кнопок его потока (R63)
+WAIT_FLOWS: dict[str, dict] = {}     # вид ожидания → {what, cancel, buttons: {префикс: окончательные действия}} (R63)
 
 TEXT_ERROR = "Что-то пошло не так, попробуйте ещё раз"
 TEXT_FORBIDDEN = "Команда недоступна"
@@ -100,10 +101,24 @@ def awaiting(kind: str):
     return deco
 
 
-def wait_buttons(kind: str, *prefixes: str) -> None:
-    """R63: кнопки с этими префиксами — поток ожидания `kind` и его не сбрасывают; любые другие — сбрасывают.
-    Повторная регистрация (повторный импорт модуля) просто дополняет набор."""
-    WAIT_BUTTONS.setdefault(kind, set()).update(prefixes)
+def wait_flow(kind: str, *, what: str, cancel: str, buttons: dict) -> None:
+    """R63/R63a: поток ожидания `kind`. `buttons` — {префикс кнопки: окончательные действия (последняя часть data)};
+    `what` — что ждём («комментарий»), `cancel` — шаблон data кнопки «✖️ Отмена» с `{task_id}` (для напоминания
+    при старте диалога). Повторная регистрация (повторный импорт модуля) заменяет запись."""
+    WAIT_FLOWS[kind] = {"what": what, "cancel": cancel,
+                        "buttons": {prefix: set(final) for prefix, final in buttons.items()}}
+
+
+def keeps_wait(wait: dict, data: str) -> bool:
+    """Кнопка `data` не сбрасывает ожидание `wait`: её префикс из потока этого вида, задача — та же, что в payload,
+    и действие не окончательное (R63a)."""
+    flow = WAIT_FLOWS.get(wait.get("kind"))
+    parts = data.split(":")
+    if flow is None or parts[0] not in flow["buttons"] or len(parts) < 2:
+        return False
+    if parts[1] != (wait.get("payload") or {}).get("task_id"):
+        return False
+    return len(parts) < 3 or parts[-1] not in flow["buttons"][parts[0]]
 
 
 def renderer(kind: str):
@@ -292,18 +307,19 @@ class Bot:
                 return handler(ctx, wait.get("payload"))
         dialog.on_input(ctx)
 
-    def _drop_foreign_wait(self, ctx: Ctx, prefix: str) -> None:
-        """R63: ожидание есть, а кнопка не из его потока — снять ожидание до обработки кнопки (без ответа)."""
+    def _drop_foreign_wait(self, ctx: Ctx) -> None:
+        """R63/R63a: ожидание есть, а кнопка не держит его (`keeps_wait`) — снять ожидание до обработки кнопки
+        (без ответа)."""
         data = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
         wait = data.get("await") if data else None
-        if isinstance(wait, dict) and wait.get("kind") and prefix not in WAIT_BUTTONS.get(wait["kind"], ()):
+        if isinstance(wait, dict) and wait.get("kind") and not keeps_wait(wait, ctx.ev.data):
             ctx.dropped_wait = drop_wait(ctx)
 
     def _on_button(self, ctx: Ctx) -> None:
         toast = None
         try:
             prefix = ctx.ev.data.split(":")[0]
-            self._drop_foreign_wait(ctx, prefix)
+            self._drop_foreign_wait(ctx)
             handler = CALLBACKS.get(prefix)
             if handler is None:
                 toast = TEXT_STALE_BUTTON

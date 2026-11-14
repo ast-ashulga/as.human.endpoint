@@ -321,23 +321,100 @@ def test_foreign_cancel_button_still_says_cancelled(env, h):
 
 
 @pytest.mark.parametrize("kind", ["principal_comment", "abort_other", "reject_reason"])
-def test_own_flow_buttons_keep_wait(env, h, kind):
+def test_own_flow_same_task_non_final_button_keeps_wait(env, h, kind):
+    """R63a: кнопка своего потока по той же задаче, не окончательное решение, — ожидание живо."""
     cfg, conn = env
     mine = owner_in_dialog(h, cfg, conn)
     tid = targets(cfg, conn, mine)[kind]
     open_wait(h, kind, tid)
-    before = wait(h)
-    if kind == "principal_comment":
-        other = submitted_by(cfg, conn, ALICE)
-        h.press(OWNER, f"pr:{other}:acc")                    # решение по другой сданной задаче
-        assert state(conn, other) == "settled"
-    elif kind == "abort_other":
-        h.press(OWNER, f"abort:{mine}")                      # снова «Отказаться» — тот же поток
-    else:
-        other = pending(cfg, conn, "Ещё один черновик")
-        h.press(OWNER, f"dp:{other}:ok")                     # одобрить другую карточку
-        assert state(conn, other) == "offered"
-    assert wait(h) == before
+    again = {"principal_comment": f"pr:{tid}:disp", "abort_other": f"abort:{tid}", "reject_reason": f"dp:{tid}:no"}
+    h.press(OWNER, again[kind])
+    assert wait(h)["kind"] == kind and wait(h)["payload"]["task_id"] == tid
+    h.send_text(OWNER, "это ответ на ожидание")
+    assert doc(h).get("answers", {}) == {}
+    expected = {"principal_comment": "disputed", "abort_other": "offered", "reject_reason": "rejected"}[kind]
+    assert state(conn, tid) == expected
+
+
+# --- R63a: кнопка своего потока по другой задаче или окончательное решение сбрасывает ожидание ------------------
+
+def test_dispute_b_then_accept_c_drops_wait(env, h, review_calls):
+    cfg, conn = env
+    mine = owner_in_dialog(h, cfg, conn)
+    b = submitted_by(cfg, conn, ALICE)
+    c = submitted_by(cfg, conn, ALICE)
+    h.press(OWNER, f"pr:{b}:disp")
+    h.press(OWNER, f"pr:{c}:acc")
+    assert state(conn, c) == "settled" and not wait(h)
+    h.send_text(OWNER, "ответ на слот, а не причина спора")
+    assert state(conn, b) == "submitted" and review_calls == ["accept"]
+    assert doc(h)["task_id"] == mine and doc(h)["answers"] == {"note": "ответ на слот, а не причина спора"}
+
+
+def test_dispute_a_then_accept_a_drops_wait(env, h):
+    cfg, conn = env
+    mine = owner_in_dialog(h, cfg, conn)
+    a = submitted_by(cfg, conn, ALICE)
+    h.press(OWNER, f"pr:{a}:disp")
+    h.press(OWNER, f"pr:{a}:acc")
+    assert state(conn, a) == "settled" and not wait(h)
+    h.send_text(OWNER, "ответ на слот после принятия")
+    assert doc(h)["task_id"] == mine and doc(h)["answers"] == {"note": "ответ на слот после принятия"}
+    assert "уже приняли" not in h.last_text(OWNER)
+
+
+@pytest.mark.parametrize("approve", ["other", "same"])
+def test_reject_reason_then_approve_drops_wait(env, h, approve):
+    cfg, conn = env
+    mine = owner_in_dialog(h, cfg, conn)
+    x = pending(cfg, conn)
+    y = pending(cfg, conn, "Второй черновик")
+    open_wait(h, "reject_reason", x)
+    target = y if approve == "other" else x
+    h.press(OWNER, f"dp:{target}:ok")
+    assert state(conn, target) == "offered" and not wait(h)
+    h.send_text(OWNER, "ответ на слот после одобрения")
+    assert doc(h)["task_id"] == mine and doc(h)["answers"] == {"note": "ответ на слот после одобрения"}
+    if approve == "other":
+        assert state(conn, x) == "pending"
+
+
+def test_abort_other_then_abort_button_of_another_task_drops_wait(env, h):
+    cfg, conn = env
+    a = owner_in_dialog(h, cfg, conn)
+    b = offered(cfg, conn, "Вторая задача владельца")
+    with store.tx(conn):                                     # вторая взятая задача (доработка при занятом)
+        conn.execute("UPDATE task SET state = 'accepted', executor_id = ? WHERE id = ?", (f"tg{OWNER}", b))
+    open_wait(h, "abort_other", a)
+    h.press(OWNER, f"abort:{b}")
+    assert not wait(h)
+    h.send_text(OWNER, "ответ на слот, не причина")
+    assert state(conn, a) == "accepted" and state(conn, b) == "accepted"
+    assert doc(h)["answers"] == {"note": "ответ на слот, не причина"}
+
+
+def test_redo_dialog_start_reminds_about_live_foreign_wait(env, h):
+    cfg, conn = env
+    a = submitted_by(cfg, conn, ALICE)
+    b = offered(cfg, conn)
+    core.take(conn, executor_id=f"tg{OWNER}", task_id=b, cfg=cfg)
+    core.submit(conn, executor_id=f"tg{OWNER}", task_id=b, result=RES, cfg=cfg)
+    h.press(OWNER, f"pr:{a}:disp")
+    core.review_task(conn, task_id=b, decision="redo", comment="добавьте деталей", actor_id=AGENT, cfg=cfg)
+    h.step()
+    msg = h.adapter.last(OWNER)
+    assert msg["text"] == "Жду комментарий по „Опишите вывеску“ — ✖️ Отмена"
+    assert msg["buttons"] == [[("✖️ Отмена", f"pr:{a}:cancel")]]
+    h.press_label(OWNER, "Отмена")
+    assert h.last_text(OWNER) == "Отменено" and not wait(h)
+    h.send_text(OWNER, "теперь это ответ на слот доработки")
+    assert doc(h)["task_id"] == b and doc(h)["answers"] == {"note": "теперь это ответ на слот доработки"}
+
+
+def test_no_reminder_without_foreign_wait(env, h):
+    cfg, conn = env
+    owner_in_dialog(h, cfg, conn)
+    assert not any(t.startswith("Жду ") for t in h.texts(OWNER))
 
 
 def test_demoted_principal_text_goes_to_dialog(env, h, review_calls):

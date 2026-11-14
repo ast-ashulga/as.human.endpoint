@@ -25,7 +25,7 @@ import re
 from hep import clock, core
 from hep.bot import app, dialog
 from hep.bot.app import (TEXT_FORBIDDEN, TEXT_STALE_BUTTON, awaiting, callback, command, command_args, renderer,
-                         wait_buttons)
+                         wait_flow)
 from hep.core import dispatch
 from hep.errors import HepError
 
@@ -57,7 +57,8 @@ USAGE = {
 }
 WINNERS = {"executor": "исполнителя", "caller": "заказчика"}
 
-wait_buttons("reject_reason", "dp")              # R63: прочие кнопки сбрасывают ожидание причины отклонения
+# R63/R63a: ожидание держат только dp: той же задачи, кроме «Одобрить» (окончательное решение)
+wait_flow("reject_reason", what="причину отклонения", cancel="dp:{task_id}:cx", buttons={"dp": ("ok",)})
 
 
 # --- общее ------------------------------------------------------------------------------------------

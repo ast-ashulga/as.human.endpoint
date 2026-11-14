@@ -28,6 +28,7 @@ from importlib import import_module
 
 from hep import clock, core, slots, store
 from hep.bot.adapter import InButton, InLocation
+from hep.bot import app
 from hep.bot.app import callback
 from hep.bot.slot_ui import one_line
 from hep.errors import HepError
@@ -47,6 +48,7 @@ TEXT_SUBMITTED = ("📤 Сдано! Заказчик проверит до {revi
                   "Награду пришлю сюда")
 TEXT_REDO = "✏️ Заказчик просит доработать: {comment}"
 TEXT_TAKEN = "✅ Задание у вас в работе."
+TEXT_WAITING = "Жду {what} по „{title}“ — ✖️ Отмена"
 TEXT_UNSUPPORTED = ("Слот «{name}» типа {type} бот пока не умеет, так что это задание здесь не выполнить. "
                     "Откажитесь от него командой /abort")
 
@@ -264,7 +266,8 @@ def _show(ctx, dlg: dict, view: dict) -> None:
 
 def _begin(ctx, view: dict, header: str | None = None) -> None:
     """Новый диалог по задаче. Чужое ожидание текста (`await`) сохраняется (R57); снимается только ожидание причины
-    отказа («Другое») от этой же задачи."""
+    отказа («Другое») от этой же задачи. Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена»
+    (R63a): следующий текст уйдёт ему, а не в слот."""
     task_id = view["task_id"]
     dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}}
     with store.tx(ctx.conn):
@@ -275,6 +278,22 @@ def _begin(ctx, view: dict, header: str | None = None) -> None:
         store.doc_put(ctx.conn, "dialog", ctx.executor["id"], {**dlg, "await": wait})
     ctx.reply(_intro(ctx, view, header))
     _show(ctx, dlg, view)
+    _remind_wait(ctx, wait)
+
+
+def _remind_wait(ctx, wait) -> None:
+    """«Жду <что> по „<задание>“ — ✖️ Отмена» с кнопкой отмены этого ожидания (её обработчик — модуль ожидания)."""
+    flow = app.WAIT_FLOWS.get(wait.get("kind")) if isinstance(wait, dict) else None
+    payload = wait.get("payload") if isinstance(wait, dict) else None
+    task_id = payload.get("task_id") if isinstance(payload, dict) else None
+    if flow is None or not isinstance(task_id, str) or app.wait_expired(payload):
+        return
+    try:
+        title = core.executor_view(ctx.conn, task_id)["title"] or "Задание"
+    except HepError:
+        title = "Задание"
+    ctx.reply(TEXT_WAITING.format(what=flow["what"], title=title),
+              [[("✖️ Отмена", flow["cancel"].format(task_id=task_id))]])
 
 
 # --- публичный интерфейс ---------------------------------------------------------------------------------------------
