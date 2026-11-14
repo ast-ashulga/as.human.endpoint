@@ -332,3 +332,46 @@ def test_e2e_redo_keep_all_items(handlers, bot, adapter, env, cfg):
     assert dlg["index"] == 1 and [a["ok"] for a in dlg["answers"]["steps"]] == [True, False, True]
     assert "Общий вердикт по фиче?" in adapter.last(CHAT_E2E)["text"]
     assert prev["state"] == "submitted"
+
+
+# --- T56: «/my → Продолжить» посреди чек-листа (R90, M3) -------------------------------------------------------------
+
+def _tap_on(bot, adapter, data, message_id):
+    adapter.push_button(CHAT_E2E, data, message_id=message_id, username="disp")
+    bot.step(0)
+
+
+def test_e2e_resume_mid_checklist_clears_previous_item_buttons(handlers, bot, adapter, env, cfg):
+    """После «▶️ Продолжить» у прежнего сообщения пункта кнопок нет; кнопки нового сообщения работают."""
+    created = human(env, agent_id="agent-1", template=REF, input=_load("ui_test")["example_input"],
+                    route_to="@disp", idempotency_key="e2e-resume", cfg=cfg)
+    tid = created["task_id"]
+    take(env, executor_id=EX, task_id=tid, cfg=cfg)
+    ctx = app.Ctx(env, adapter, cfg, executors.get_executor(env, EX), True, InText(CHAT_E2E, text=""))
+    handlers.start(ctx, tid)
+    question = adapter.last(CHAT_E2E)
+    _tap_on(bot, adapter, f"ck:{tid}:0:0:y", question["message_id"])
+    item2 = adapter.last(CHAT_E2E)
+    assert item2["text"].startswith("Пункт 2/3") and item2["buttons"]
+
+    _tap_on(bot, adapter, f"my:{tid}", 0)                                # «▶️ Продолжить» из /my
+    again = adapter.last(CHAT_E2E)
+    assert "Пункт 2/3" in again["text"] and again["buttons"]
+    assert next(m for m in adapter.outbox if m["message_id"] == item2["message_id"])["buttons"] is None
+    assert (CHAT_E2E, item2["message_id"]) in adapter.cleared
+
+    _tap_on(bot, adapter, f"ck:{tid}:0:1:n", again["message_id"])
+    assert adapter.last(CHAT_E2E)["text"].startswith("Пункт 3/3")
+    assert not any(STALE in t for t in adapter.texts(CHAT_E2E))
+
+
+def test_hint_buttons_cleared_when_item_answered(adapter, task, slot):
+    """Текст вместо кнопки — подсказка с кнопками того же пункта; после ответа у неё кнопок тоже нет."""
+    state = {}
+    ck.ask(Ctx(adapter), task, slot, 0, state)
+    question = adapter.last(CHAT)["message_id"]
+    ck.handle(Ctx(adapter, InText(CHAT, text="да")), task, slot, 0, state, InText(CHAT, text="да"))
+    hint = adapter.last(CHAT)["message_id"]
+    ev = InButton(CHAT, data=f"ck:{TID}:0:0:y", message_id=question)
+    ck.handle(Ctx(adapter, ev), task, slot, 0, state, ev)
+    assert (CHAT, question) in adapter.cleared and (CHAT, hint) in adapter.cleared

@@ -2,7 +2,7 @@
 показывает сводку и сдаёт результат через core.submit ровно один раз.
 
 Состояние — `doc('dialog', executor_id)` (переживает перезапуск, §8 контракта):
-    {task_id, phase: 'slots' | 'summary', index, answers, scratch, prev, await}
+    {task_id, phase: 'slots' | 'summary', index, answers, scratch, prev, pass, live, await}
 `index` — номер текущего слота среди активных (`slots.active_slots` по уже данным ответам); он же `slot_idx` в
 `callback_data`. `scratch[имя слота]` — то, что слот положил в `state`; пустое не хранится. Поле `await` принадлежит
 `Ctx.expect_text` (T10) — движок его только сохраняет, в том числе при старте и рестарте диалога (R57: ожидание
@@ -17,6 +17,11 @@ core.submit). `pass` — номер прохода диалога (поле `pas
 неактуально». Номер — число секунд на момент начала прохода, но строго больше прежнего: документ мог быть очищен
 после сдачи, а кнопки доработки того же задания живут в чате.
 Необязательные хуки слот-модуля: `can_keep(state) -> bool` (кнопка ещё актуальна), `on_keep(ctx, slot, value)`.
+
+Кнопки вопроса слота (R90, M3): `live` — `message_id` сообщений с inline-кнопками, которые отправил `ask` текущего
+слота (вопрос с «↩️ Оставить как было» / «⏭ Пропустить», отдельное сообщение с ними у геопозиции). Ответ пришёл
+текстом, ссылкой или геопозицией — при переходе к следующему слоту у этих сообщений кнопки убираются (best-effort);
+ответ кнопкой — кнопки нажатого сообщения убирает `_clear_buttons`, как раньше.
 
 Авторизация (R17/R19): диалог принадлежит исполнителю, чей это документ; на каждый ввод и каждую кнопку задание
 перепроверяется через `core.my_tasks` (только свои, `accepted`) — чужому и закрытому заданию текст не показывается.
@@ -37,7 +42,7 @@ import logging
 from importlib import import_module
 
 from hep import clock, core, slots, store
-from hep.bot.adapter import InButton, InLocation
+from hep.bot.adapter import InButton, InLocation, InText
 from hep.bot import app
 from hep.bot.app import callback
 from hep.bot.slot_ui import one_line, slot_label
@@ -89,7 +94,7 @@ SLOT_UI: dict = _load_slot_ui()
 
 # --- документ диалога ------------------------------------------------------------------------------------------------
 
-_KEYS = ("task_id", "phase", "index", "answers", "scratch", "prev", "pass")
+_KEYS = ("task_id", "phase", "index", "answers", "scratch", "prev", "pass", "live")
 
 
 def _get(conn, executor_id) -> dict | None:
@@ -101,6 +106,8 @@ def _get(conn, executor_id) -> dict | None:
     data.setdefault("index", 0)
     data.setdefault("answers", {})
     data.setdefault("scratch", {})
+    if not isinstance(data.get("live"), list):               # документ до T56: живых кнопок вопроса не знаем
+        data["live"] = []
     if not isinstance(data.get("pass"), int):                # документ до T55: проход 0 (3-частные kp неактуальны)
         data["pass"] = 0
     return data                                      # `prev` — в _resolve: старый документ без него берёт его из вида
@@ -161,6 +168,34 @@ def _clear_buttons(ctx) -> None:
             ctx.adapter.clear_buttons(ev.chat_id, ev.message_id)
         except Exception:
             log.warning("не удалось убрать кнопки у сообщения %s", ev.message_id, exc_info=True)
+
+
+class _Recorder:
+    """Ctx для `ui.ask`: запоминает `message_id` ответов с inline-кнопками (R90, M3), остальное — как у ctx."""
+
+    def __init__(self, ctx):
+        self._ctx = ctx
+        self.sent: list[int] = []
+
+    def __getattr__(self, name):
+        return getattr(self._ctx, name)
+
+    def reply(self, text, buttons=None):
+        message_id = self._ctx.reply(text, buttons)
+        if buttons and isinstance(message_id, int) and message_id:
+            self.sent.append(message_id)
+        return message_id
+
+
+def _clear_live(ctx, live) -> None:
+    """Убрать кнопки у сообщений вопроса слота (R90, M3). Сбой — WARNING: ответ уже принят."""
+    for message_id in live:
+        if not isinstance(message_id, int) or not message_id:
+            continue
+        try:
+            ctx.adapter.clear_buttons(ctx.ev.chat_id, message_id)
+        except Exception:
+            log.warning("не удалось убрать кнопки у вопроса слота %s", message_id, exc_info=True)
 
 
 def _guarded(fn):
@@ -314,17 +349,22 @@ def _show(ctx, dlg: dict, view: dict) -> None:
     if ui is None:
         return _unsupported(ctx, slot)
     state = _state_of(dlg, slot["name"])
-    ui.ask(ctx, _with_progress(view, dlg["index"], active, dlg), slot, dlg["index"], state)
+    recorder = _Recorder(ctx)
+    ui.ask(recorder, _with_progress(view, dlg["index"], active, dlg), slot, dlg["index"], state)
+    dlg["live"] = list(dict.fromkeys([*(dlg.get("live") or []), *recorder.sent]))
     _keep_state(dlg, slot["name"], state)
     _save(ctx, dlg)
 
 
 def _begin(ctx, view: dict, header: str | None = None) -> None:
     """Новый диалог по задаче. Чужое ожидание текста (`await`) сохраняется (R57); снимается только ожидание причины
-    отказа («Другое») от этой же задачи. Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена»
-    (R63a): следующий текст уйдёт ему, а не в слот."""
+    отказа («Другое») от этой же задачи и ожидание комментария принципала по задаче, которая уже не `submitted`
+    (R90a). Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена» (R63a): следующий текст уйдёт
+    ему, а не в слот."""
     task_id = view["task_id"]
-    dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "prev": _previous_of(view)}
+    stale_comment = _stale_comment_wait(ctx)
+    dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "prev": _previous_of(view),
+           "live": []}
     with store.tx(ctx.conn):
         old = store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}
         dlg["pass"] = _next_pass(old.get("pass"))
@@ -332,10 +372,28 @@ def _begin(ctx, view: dict, header: str | None = None) -> None:
         if (isinstance(wait, dict) and wait.get("kind") == "abort_other"
                 and (wait.get("payload") or {}).get("task_id") == task_id):
             wait = None
+        if stale_comment and wait == stale_comment:          # R90a (3): решение по задаче уже принято
+            wait = None
         store.doc_put(ctx.conn, "dialog", ctx.executor["id"], {**dlg, "await": wait})
     ctx.reply(_intro(ctx, view, header))
     _show(ctx, dlg, view)
     _remind_wait(ctx, wait)
+
+
+def _stale_comment_wait(ctx) -> dict | None:
+    """Ожидание комментария принципала (`principal_comment`), чья задача уже не `submitted` (агент или таймер
+    решили раньше), — его при старте диалога снимаем молча, без напоминания (R90a). Иначе None."""
+    wait = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("await")
+    if not isinstance(wait, dict) or wait.get("kind") != "principal_comment":
+        return None
+    task_id = (wait.get("payload") or {}).get("task_id")
+    if not isinstance(task_id, str):
+        return None
+    try:
+        state = core.executor_view(ctx.conn, task_id)["state"]
+    except HepError:                                         # задачи не найти — не решаем за её владельца, ожидание живёт
+        return None
+    return wait if state != "submitted" else None
 
 
 def _remind_wait(ctx, wait) -> None:
@@ -416,6 +474,9 @@ def _next(ctx, dlg: dict, view: dict, name: str) -> None:
     dlg["scratch"].pop(name, None)
     dlg["index"] += 1
     _clear_buttons(ctx)
+    live, dlg["live"] = dlg.get("live") or [], []
+    if isinstance(ctx.ev, (InText, InLocation)):             # R90 (M3): ответ не кнопкой — кнопки вопроса не нужны
+        _clear_live(ctx, live)
     _show(ctx, dlg, view)
 
 

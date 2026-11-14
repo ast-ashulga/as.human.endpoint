@@ -227,8 +227,21 @@ def test_my_disputed_state_text(env, monkeypatch):
     monkeypatch.setattr(core, "my_tasks", fake)
     bot.send_text(2, "/my")
     msg = bot.adapter.last(2)
-    assert msg["text"].splitlines()[1] == "спор — решит диспетчер"
+    net = core.executor_view(conn, acc["id"])["net"]
+    # R89: деньги по спору не обещаются — одна строка вместо «спор» + «💰 придёт»
+    assert msg["text"].splitlines()[1:] == [f"⚖️ спор — решит диспетчер; в вашу пользу — {net} ħ"]
     assert not msg["buttons"]
+
+
+def test_my_real_disputed_task(env):
+    """`core.my_tasks` отдаёт и `disputed` (T38): строка спора без «💰 придёт» и без кнопок."""
+    cfg, conn, bot = env
+    task = mk(conn, cfg, "disputed", executor_id="tg2", ever_submitted=1)
+    bot.send_text(2, "/my")
+    msg = bot.adapter.last(2)
+    net = core.executor_view(conn, task["id"])["net"]
+    assert msg["text"] == f"{core.executor_view(conn, task['id'])['title']}\n⚖️ спор — решит диспетчер; в вашу пользу — {net} ħ"
+    assert "💰" not in msg["text"] and not msg["buttons"]
 
 
 def test_my_redo_task_keeps_buttons_and_step(env):
@@ -313,6 +326,27 @@ def test_wallet_pending_line_for_tasks_in_work(env):
     bot.send_text(2, "/wallet")
     lines = bot.last_text(2).splitlines()
     assert lines[0] == "Баланс: 0 ħ" and lines[1] == f"Ожидается: {pending} ħ"
+
+
+def test_wallet_disputed_line_apart_from_pending(env):
+    """R89: задачи в споре — «На споре: N ħ», в «Ожидается» не входят; 0 — строки нет."""
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    bot.send_text(2, "/wallet")
+    assert "На споре" not in bot.last_text(2)
+    disp = mk(conn, cfg, "disputed", executor_id="tg2", ever_submitted=1)
+    pending, disputed = core.executor_view(conn, acc["id"])["net"], core.executor_view(conn, disp["id"])["net"]
+    bot.send_text(2, "/wallet")
+    lines = bot.last_text(2).splitlines()
+    assert lines[:3] == ["Баланс: 0 ħ", f"Ожидается: {pending} ħ", f"На споре: {disputed} ħ"]
+
+
+def test_wallet_only_disputed(env):
+    cfg, conn, bot = env
+    disp = mk(conn, cfg, "disputed", executor_id="tg2", ever_submitted=1)
+    bot.send_text(2, "/wallet")
+    lines = bot.last_text(2).splitlines()
+    assert lines[:3] == ["Баланс: 0 ħ", f"На споре: {core.executor_view(conn, disp['id'])['net']} ħ", ""]
 
 
 def test_wallet_movement_without_title_keeps_memo(env):

@@ -49,7 +49,7 @@ TEXT_WORK_MANY = "У вас в работе {n} {noun} — /my"
 TEXT_MY_WORK = "в работе"
 TEXT_MY_STEP = "в работе, шаг {k}"
 TEXT_MY_REVIEW = "на проверке до {until}"
-TEXT_MY_DISPUTED = "спор — решит диспетчер"
+TEXT_MY_DISPUTED = "⚖️ спор — решит диспетчер; в вашу пользу — {n} ħ"
 TEXT_MY_PAY = "💰 придёт {n} ħ"
 TEXT_MY_DUE = "Сдать до {until}"
 TEXT_ABORT_NONE = "Сейчас у вас нет задания в работе. /tasks"
@@ -75,6 +75,7 @@ ABORT_OUTCOMES = {
 }
 TEXT_WALLET = "Баланс: {balance} ħ"
 TEXT_WALLET_PENDING = "Ожидается: {pending} ħ"
+TEXT_WALLET_DISPUTED = "На споре: {disputed} ħ"
 TEXT_WALLET_ROWS = "Последние движения:"
 TEXT_WALLET_EMPTY = "Движений пока нет"
 TEXT_HELP = (
@@ -273,7 +274,7 @@ def cmd_tasks(ctx) -> None:
 @command("my")
 def cmd_my(ctx) -> None:
     """Задания в работе («▶️ Продолжить», «Отказаться») и на проверке (R78): название, состояние, «💰 придёт»,
-    срок."""
+    срок. Задание в споре — одна строка «⚖️ спор — решит диспетчер; в вашу пользу — N ħ» (R89)."""
     tasks = core.my_tasks(ctx.conn, ctx.executor["id"])
     if not tasks:
         ctx.reply(TEXT_MY_EMPTY)
@@ -290,7 +291,7 @@ def cmd_my(ctx) -> None:
             lines.append(TEXT_MY_DUE.format(until=_fmt(ctx, view.get("complete_by"))))
             buttons = [[("▶️ Продолжить", f"my:{tid}"), ("Отказаться", f"abort:{tid}")]]
         elif view["state"] == "disputed":
-            lines += [TEXT_MY_DISPUTED, TEXT_MY_PAY.format(n=pay)]
+            lines.append(TEXT_MY_DISPUTED.format(n=pay))           # R89: деньги по спору не обещаем
         else:
             lines += [TEXT_MY_REVIEW.format(until=_fmt(ctx, view.get("review_by"))), TEXT_MY_PAY.format(n=pay)]
         ctx.reply("\n".join(lines), buttons)
@@ -334,11 +335,14 @@ def _movement(ctx, row: dict) -> str:
 
 @command("wallet")
 def cmd_wallet(ctx) -> None:
-    """Баланс, «Ожидается» (по задачам в работе, R78) и последние движения — из `core.wallet_view`."""
+    """Баланс, «Ожидается» (задачи `accepted|submitted`, R78/R89), «На споре» (задачи в `disputed`, R89; строки
+    с нулём нет) и последние движения — из `core.wallet_view`."""
     wallet = core.wallet_view(ctx.conn, ctx.executor["id"])
     lines = [TEXT_WALLET.format(balance=wallet["balance"])]
     if wallet["pending"] > 0:
         lines.append(TEXT_WALLET_PENDING.format(pending=wallet["pending"]))
+    if (wallet.get("disputed") or 0) > 0:
+        lines.append(TEXT_WALLET_DISPUTED.format(disputed=wallet["disputed"]))
     lines.append("")
     if wallet["movements"]:
         lines.append(TEXT_WALLET_ROWS)

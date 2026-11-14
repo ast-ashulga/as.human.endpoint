@@ -1007,3 +1007,55 @@ def test_old_dialog_doc_without_pass_gets_pass_zero(dialog, bot, adapter, env, c
     assert last(adapter) == "Это уже неактуально"
     press(bot, adapter, f"kp:{tid}:0:0")                                   # у документа без `pass` проход 0
     assert dlg(env)["index"] == 1
+
+
+# --- T56: кнопки вопроса убираются, когда ответ пришёл не кнопкой (R90, M3) -----------------------------------------
+
+def _message(adapter, message_id, chat=CHAT):
+    return next(m for m in adapter.outbox if m["chat_id"] == chat and m["message_id"] == message_id)
+
+
+def test_redo_typed_answers_clear_keep_buttons(dialog, bot, adapter, env, cfg):
+    """Доработка: геопозиция прислана заново, впечатления написаны заново — у сообщений с «↩️ Оставить как было»
+    кнопок больше нет (раньше оставались живыми до «Это уже неактуально»)."""
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    adapter.outbox.clear()
+    adapter.cleared.clear()
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, COMMENT)
+    keep_loc = [m for m in adapter.outbox if keep_data(env, tid, 0) in datas(m)][0]
+    assert dlg(env)["live"] == [keep_loc["message_id"]]
+    push_location(bot, adapter, *NEAR)
+    assert dlg(env)["index"] == 1
+    assert _message(adapter, keep_loc["message_id"])["buttons"] is None
+    assert (CHAT, keep_loc["message_id"]) in adapter.cleared
+
+    counter = adapter.last(CHAT)
+    press(bot, adapter, f"ph:{tid}:1:done", message_id=counter["message_id"])
+    text_q = adapter.last(CHAT)
+    assert keep_data(env, tid, 2) in datas(text_q)
+    cleared_before = list(adapter.cleared)
+    say(bot, adapter, "Сегодня снова: " + IMPRESSIONS)
+    assert dlg(env)["phase"] == "summary"
+    assert _message(adapter, text_q["message_id"])["buttons"] is None
+    assert adapter.cleared[len(cleared_before):] == [(CHAT, text_q["message_id"])]   # ровно один раз
+
+
+def test_button_answer_does_not_clear_twice(dialog, bot, adapter, env, cfg):
+    """Ответ кнопкой: кнопки нажатого сообщения убирает движок, как раньше, — без повторной правки."""
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    adapter.cleared.clear()
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, COMMENT)
+    keep_loc = [m for m in adapter.outbox if keep_data(env, tid, 0) in datas(m)][-1]
+    press(bot, adapter, keep_data(env, tid, 0), message_id=keep_loc["message_id"])
+    assert adapter.cleared == [(CHAT, keep_loc["message_id"])]
+    assert keep_loc["message_id"] not in dlg(env).get("live", [])
+
+
+def test_old_dialog_doc_without_live_still_works(dialog, bot, adapter, env, cfg, started):
+    """Документ диалога до T56 (без `live`) читается: ответ текстом идёт дальше без сбоев."""
+    with store.tx(env):
+        doc = store.doc_get(env, "dialog", EX)
+        doc.pop("live", None)
+        store.doc_put(env, "dialog", EX, doc)
+    press(bot, adapter, f"ch:{started}:0:0")
+    assert dlg(env)["index"] == 1

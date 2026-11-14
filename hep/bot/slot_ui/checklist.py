@@ -1,7 +1,11 @@
 """Слот checklist: пункты по одному. Кнопки `ck:<task_id>:<idx>:<номер пункта>:y|n`, подписи — slot['labels'].
 
 «Шаг k. <prompt>» — только в вопросе слота (`ask`), следующие пункты — «Пункт n/N: …» (R79, №19). В доработке (R75)
-вопрос несёт «Было: …» и «↩️ Оставить как было» (все пункты разом); после ответа на пункт кнопка неактуальна."""
+вопрос несёт «Было: …» и «↩️ Оставить как было» (все пункты разом); после ответа на пункт кнопка неактуальна.
+
+Живые кнопки пунктов (R90, M3): `state['shown']` — `message_id` сообщений с кнопками текущего пункта (вопрос, следующий
+пункт, подсказка с кнопками). Ответ на пункт и повторный показ вопроса («/my → ▶️ Продолжить», перезапуск) убирают у
+них кнопки (best-effort): на экране одна живая пара кнопок."""
 import logging
 
 from hep.bot import slot_ui
@@ -46,9 +50,31 @@ def _question(task: dict, slot: dict, idx: int, state: dict) -> tuple[str, list[
     return "\n".join(lines + [item]), buttons
 
 
+def _remember(state: dict, message_id) -> None:
+    if isinstance(message_id, int) and message_id:
+        state.setdefault("shown", []).append(message_id)
+
+
+def _drop_shown(ctx, state: dict, skip: int = 0) -> None:
+    """Убрать кнопки у сообщений пунктов из `state['shown']` (кроме `skip` — его уже правят); список очищается."""
+    shown = state.pop("shown", None) or []
+    chat_id = getattr(ctx.ev, "chat_id", None)
+    for message_id in shown:
+        if not isinstance(message_id, int) or not message_id or message_id == skip or chat_id is None:
+            continue
+        try:
+            ctx.adapter.clear_buttons(chat_id, message_id)
+        except Exception:
+            log.warning("не удалось убрать кнопки у прежнего пункта %s", message_id, exc_info=True)
+
+
 def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
+    """Повтор вопроса («Продолжить», перезапуск): у прежних сообщений пунктов кнопки убираются (R90, M3)."""
+    _drop_shown(ctx, state)
     text, buttons = _question(task, slot, idx, state)
-    ctx.reply(slot_ui.header(task, idx) + text, buttons)
+    message_id = ctx.reply(slot_ui.header(task, idx) + text, buttons)
+    if buttons:
+        _remember(state, message_id)
 
 
 def can_keep(state: dict) -> bool:
@@ -67,7 +93,7 @@ def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str,
         return "stay", None
     if not isinstance(ev, InButton):
         _, buttons = _item(task, slot, idx, state)
-        ctx.reply(HINT, buttons)
+        _remember(state, ctx.reply(HINT, buttons))
         return "stay", None
     parts = ev.data.split(":")
     n = len(state.get("answers", []))
@@ -82,9 +108,10 @@ def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str,
             ctx.adapter.clear_buttons(ev.chat_id, ev.message_id)
         except Exception:
             log.warning("не удалось убрать кнопки у сообщения %s", ev.message_id, exc_info=True)
+    _drop_shown(ctx, state, skip=ev.message_id)          # подсказки с кнопками того же пункта — тоже (R90)
     if len(answers) == len(items):
         return "done", list(answers)
-    ctx.reply(*_item(task, slot, idx, state))
+    _remember(state, ctx.reply(*_item(task, slot, idx, state)))
     return "stay", None
 
 
