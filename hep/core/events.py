@@ -3,15 +3,15 @@
 Кому что уходит: `task.offered` — подходящим исполнителям; `task.pending`, `template.created` —
 диспетчерам; `task.submitted` — принципалу (если он писал боту); `task.redo|settled|timeout` —
 исполнителю задачи; `task.disputed|refunded` — исполнителю и диспетчерам (без дублей);
-`task.cancelled|expired` — исполнителю, а по задаче, которую никто не взял, — всем адресатам её
-`task.offered` (R35); `task.rejected|aborted` и `pay.*` — никому.
+`task.cancelled|expired` — исполнителю, а по задаче, которую никто не взял, — адресатам её
+`task.offered`, которым предложение уже доставлено (R35, R40); `task.rejected|aborted` и `pay.*` — никому.
 """
 from hep import store
 from hep.core import executors
 
 # Только исполнитель задачи (если он есть)
 EXECUTOR_KINDS = frozenset({"task.redo", "task.settled", "task.timeout"})
-# Исполнитель, а если задачу никто не взял, — все адресаты её `task.offered` (R35)
+# Исполнитель, а если задачу никто не взял, — адресаты её `task.offered` с уже доставленным предложением (R40)
 UNTAKEN_TO_OFFERED_KINDS = frozenset({"task.cancelled", "task.expired"})
 # Исполнитель и диспетчеры
 EXECUTOR_AND_DISPATCHER_KINDS = frozenset({"task.disputed", "task.refunded"})
@@ -66,10 +66,11 @@ def _unique(ids: list[str]) -> list[str]:
 
 
 def _offer_recipients(conn, task_id: str) -> list[str]:
-    """Все адресаты `task.offered` этой задачи — доставленные и ещё нет, без дублей (R35)."""
+    """Адресаты `task.offered` этой задачи, которым предложение уже доставлено (`delivered_at` не NULL),
+    без дублей (R40). Кто предложения не получил (бот выключен, доставка в очереди), об отмене не узнаёт."""
     rows = conn.execute(
         "SELECT d.recipient FROM event_delivery d JOIN events e ON e.id = d.event_id "
-        "WHERE e.kind = 'task.offered' AND e.task_id = ? ORDER BY d.event_id, d.recipient", (task_id,),
+        "WHERE e.kind = 'task.offered' AND e.task_id = ? AND d.delivered_at IS NOT NULL ORDER BY d.event_id, d.recipient", (task_id,),
     ).fetchall()
     return _unique([r["recipient"] for r in rows])
 

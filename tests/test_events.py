@@ -158,29 +158,43 @@ def test_template_created_to_dispatchers(env):
     assert row["task_id"] is None
 
 
+def _mark_offer_delivered(conn, task_id, recipient):
+    rows = conn.execute("SELECT d.event_id FROM event_delivery d JOIN events e ON e.id = d.event_id "
+                        "WHERE e.kind = 'task.offered' AND e.task_id = ? AND d.recipient = ?",
+                        (task_id, recipient)).fetchall()
+    with store.tx(conn):
+        for row in rows:
+            store.mark_delivered(conn, row["event_id"], recipient)
+
+
+def _recipients_of(conn, event_id):
+    return [r["recipient"] for r in conn.execute(
+        "SELECT recipient FROM event_delivery WHERE event_id = ? ORDER BY recipient", (event_id,))]
+
+
 @pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
 def test_cancelled_untaken_goes_to_offer_recipients(env, kind):
+    """R35 + R40: отмена/истечение задачи без исполнителя — только тем, кому предложение уже доставлено."""
     cfg, conn = env
     reg(conn, 2, "a", ["dev.qa"])
     reg(conn, 3, "b", ["dev.qa"])
     reg(conn, 4, "c", ["dev.qa"])
     task = make_task(conn, template_ref=QA, state="offered")
     other = make_task(conn, template_ref=QA, state="offered")
+    data = {"reason": "r"} if kind == "task.cancelled" else {}
     emit(conn, "task.offered", task, recipients=["tg2", "tg3"], cfg=cfg)
     emit(conn, "task.offered", task, recipients=["tg3"], cfg=cfg)           # повторное предложение: без дублей
     emit(conn, "task.offered", other, recipients=["tg4"], cfg=cfg)           # чужая задача
     emit(conn, "task.pending", task, cfg=cfg)                                # не task.offered
-    # доставлено одному из двоих, второму ещё нет — отмена уходит обоим
-    delivery = conn.execute("SELECT d.event_id FROM event_delivery d JOIN events e ON e.id = d.event_id "
-                            "WHERE e.kind = 'task.offered' AND e.task_id = ? AND d.recipient = 'tg2'",
-                            (task["id"],)).fetchone()
-    with store.tx(conn):
-        store.mark_delivered(conn, delivery["event_id"], "tg2")
-    emit(conn, kind, task, {"reason": "r"} if kind == "task.cancelled" else {}, cfg=cfg)
-    assert deliveries(conn, kind, task["id"]) == ["tg2", "tg3"]
-    rows = conn.execute("SELECT COUNT(*) FROM event_delivery d JOIN events e ON e.id = d.event_id "
-                        "WHERE e.kind = ?", (kind,)).fetchone()[0]
-    assert rows == 2
+    # ничего не доставлено: отмена никому
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg)) == []
+    # доставлено tg2 (чужая задача и tg4 не в счёт), tg3 в очереди — отмена только tg2
+    _mark_offer_delivered(conn, task["id"], "tg2")
+    _mark_offer_delivered(conn, other["id"], "tg4")
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg)) == ["tg2"]
+    # предложение дошло и до tg3 (дважды предлагали) — получают оба, по одной доставке
+    _mark_offer_delivered(conn, task["id"], "tg3")
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg)) == ["tg2", "tg3"]
 
 
 @pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
