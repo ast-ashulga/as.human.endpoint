@@ -20,8 +20,8 @@ verify: pytest -q tests/test_ac_review.py
 ## Сценарии
 
 - **№10** `test_abort_reason_visible_to_agent`, `test_aborter_not_offered_other_submits`, `test_routed_abort_expires`, `test_redo_then_abort_returns_submitted_no_redo`, `test_redo_timeout_same`.
-- **№11** `test_silence_auto_settles_and_stats_separate` (статистика шаблона: `accepted_auto_pct` отдельно от явных), `test_principal_accept_in_telegram_then_agent_nothing_to_review`, `test_no_principal_tg_nothing_sent`.
-- **№12** `test_dispute_dispatcher_gets_message`, `test_dispute_for_caller_refunded`, `test_dispute_for_executor_paid`, `test_dispute_unresolved_by_deadline_settles_for_executor`.
+- **№11** `test_silence_auto_settles_and_stats_separate` (статистика шаблона: `accepted_auto_pct` отдельно от явных), `test_principal_accept_in_telegram_then_agent_nothing_to_review` (после «Принять» карточка «📥 Сдано» правится «✅ Принято вами»; когда решает агент, принципал получает только правку «✅ Принято агентом», нового сообщения нет — R76), `test_no_principal_tg_nothing_sent`.
+- **№12** `test_dispute_dispatcher_gets_message` (карточка: название задачи, бриф, комментарии доработок, причина, результат с подписями слотов; кнопки решения без запроса причины), `test_dispute_for_caller_refunded` (исполнитель: «⚖️ Спор по „…“ решён в пользу заказчика: <причина>. Награды не будет — хаатики вернулись заказчику»), `test_dispute_for_executor_paid`, `test_dispute_unresolved_by_deadline_settles_for_executor`.
 
 ## Готово, когда
 
