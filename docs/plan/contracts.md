@@ -321,11 +321,15 @@ class SlotError(Exception):
     """Ошибка значения слота; .message — готовый текст для человека по-русски."""
 
 def get_path(obj: dict, path: str):           # 'place.name' → obj['place']['name']; нет — KeyError
+TITLE_MAX_LEN = 120                           # отрендеренное название задачи (R69a)
 def render(template_content: dict, input: dict) -> dict:
-    """{brief, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
+    """{brief, title, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
     {путь} в brief заменяется clean(str(значение)); отсутствующее необязательное поле → ''.
+    title — название задачи (R69, R69a): `task_title` шаблона с той же подстановкой и очисткой, что brief, затем все пробельные
+    символы (и `\n`) — один пробел, длиннее 120 — обрезка с «…»; без `task_title` — `title` шаблона как есть (без подстановки).
     Несколько пробелов подряд схлопываются. items берутся из items или get_path(input, items_from).
-    near: из near.from (путь к {lat, lon, radius_m?}) или near.lat/lon; radius_m из near или из объекта; strict по умолчанию False."""
+    near: из near.from (путь к {lat, lon, radius_m?}) или near.lat/lon; radius_m из near или из объекта (радиус слота приоритетнее;
+    радиус из input даёт `default` схемы, подставленный `human` до рендера, R71); strict по умолчанию False."""
 def clean(value: str) -> str:                 # убрать управляющие символы, обрезать до 1000; см. moderation.clean_substitution
 def active_slots(slots: list[dict], answers: dict) -> list[dict]:
     """Слоты, у которых when нет или выполнен по уже данным ответам. Порядок шаблона."""
@@ -348,8 +352,8 @@ def check_result(template_content: dict, rendered: dict, result: dict, *, lenien
 def load_stoplist(path=None) -> list[tuple[str, re.Pattern]]   # hep/stoplist.txt: 'категория: регулярка' построчно, # комментарии
 def find_violations(texts: list[str]) -> list[dict]           # [{category, match, text_index}]
 def clean_substitution(value: str) -> str                      # то же, что slots.clean
-def check_rendered(rendered: dict) -> None                     # brief + все items; нарушения → HepError('input_rejected', …, {matches})
-def check_description(inline: dict) -> None                   # title, brief, description, prompts, labels, items → HepError('template_rejected')
+def check_rendered(rendered: dict) -> None                     # brief + все items; нарушения → HepError('input_rejected', …, {matches}); `human` зовёт его ещё раз по {"brief": rendered["title"]} (название задачи, R69)
+def check_description(inline: dict) -> None                   # title, task_title (R69a), brief, description, prompts, labels, items → HepError('template_rejected')
 R2_MARKERS: list[re.Pattern]                                   # частное помещение → risk_not_allowed для черновика
 ```
 
@@ -405,7 +409,7 @@ def resolve_inline(conn, *, principal_id: str, agent_id: str, inline: dict, cfg:
     Событие template.created шлёт вызывающий (core.create)."""
 def slug(title: str) -> str          # транслитерация (таблица в карточке T30), [a-z0-9-], до 40 символов
 def expand(inline: dict, principal_id: str, id: str, cfg: Config) -> dict
-    """{hep:'0.0', id, version:'0.0.1', title, brief, slots, input_schema?, example_input?, description?, tags?,
+    """{hep:'0.0', id, version:'0.0.1', title, task_title?, brief, slots, input_schema?, example_input?, description?, tags?,
         reward:{currency:'HAT', model:'range', min, max, default из cfg}, sla: inline.sla или {PT12H, PT24H, PT12H},
         evidence:{level}, safety:{risk_class:'R1', executor_may_abort:true, prohibited:[]}, redo_limit: 1}"""
 ```
@@ -456,11 +460,21 @@ def audit(conn) -> dict
 
 // doc(kind='dialog', id='tg123456') — прогресс диалога, переживает перезапуск бота
 {"task_id": "tsk_…", "phase": "slots" | "summary", "index": 0, "answers": {}, "scratch": {},
+ "pass": 1731576000,   // T55: номер прохода — целое, время старта прохода в секундах, строго больше прежнего (`_next_pass`); обновляется при start, start_redo, resume и «Заново»; `_forget` оставляет его вместе с `await`; документ без поля — проход 0
+ "prev": {"<слот>": <прежнее значение>},   // R75b: прежний результат при доработке (из executor_view.previous_result); {} вне доработки; в scratch фото — `counter` (message_id сообщения-счётчика, R79)
  "await": null | {"kind": "abort_other" | "principal_comment" | "reject_reason",
                   "payload": {"task_id": "tsk_…", "until": "<ISO, clock.now() + 10 мин>", …}}}
 // `abort_other` — причина «Другое» при отказе исполнителя (executor), `principal_comment` — комментарий принципала
 // к «Доработать»/«Оспорить» (principal), `reject_reason` — причина отклонения черновика (dispatcher).
 // Одно ожидание на человека; правила сроков и сброса — «Ожидания текста» в разделе 9 (R53, R54, R57).
+```
+
+```jsonc
+// doc(kind='cards', id='tsk_…') — реестр карточек задачи (R76, R83a, R76a); store.doc_put принимает только словарь, поэтому список в ключе cards
+{"cards": [{"chat_id": 123456, "message_id": 42, "role": "executor" | "principal" | "dispatcher",
+            "kind": "offer" | "submitted" | "pending" | "dispute",
+            "text": "<исходный текст карточки>",      // нужен edit_text (Telegram правит текст целиком); нет — карточка закрывается только clear_buttons
+            "lines": ["✅ Принято агентом"]}]}        // строки исхода, уже дописанные правками
 ```
 
 Псевдоним: `'human-' + sha256(meta['alias_salt'] + id)[:6]`; соль создаёт `store.connect` при первом запуске.
@@ -560,12 +574,13 @@ def register_executor(conn, *, chat_id, username, name) -> dict           # exec
 def get_executor(conn, executor_id) -> dict | None
 def is_dispatcher(executor: dict, cfg) -> bool
 def available_tasks(conn, executor_id, cfg=None) -> list[dict]             # offered, подходящие, не скрытые
-def my_tasks(conn, executor_id) -> list[dict]                              # accepted и submitted этого исполнителя
+def my_tasks(conn, executor_id) -> list[dict]                              # accepted, submitted и disputed этого исполнителя (R86)
 def take(conn, *, executor_id, task_id, cfg=None) -> dict                  # task_unavailable, executor_busy, forbidden
 def hide(conn, *, executor_id, task_id) -> dict
 def abort(conn, *, executor_id, task_id, reason, cfg=None) -> str          # 'returned' | 'closed' | 'requeued'
 def submit(conn, *, executor_id, task_id, result, cfg=None) -> dict        # bad_result
-def executor_view(conn, task_id) -> dict                                   # задание для бота: brief, слоты, rendered, сроки, пометки
+def executor_view(conn, task_id) -> dict                                   # задание для бота: title, brief, слоты, rendered, сроки, пометки
+def wallet_view(conn, executor_id) -> dict                                 # R78: {balance, pending, movements: [{amount, title, memo, at}]}; views.py
 
 # таймеры
 def sweep(conn, cfg=None) -> int                                           # timers.py; число изменённых задач
@@ -577,7 +592,8 @@ def sweep(conn, cfg=None) -> int                                           # tim
 - `cancel_task` допустима и из `pending` (`protocol.md` старше карточки T14); повторная отмена уже отменённой задачи идемпотентна, другое закрытое или сданное состояние → `too_late`.
 - `executor_view(conn, task_id)` и `views.view_for_executor` **не делают авторизации** (R19): они только собирают вид. Бот показывает текст задания только исполнителю, которому оно предложено (`available_tasks` / `eligible_executors`) или которому оно принадлежит (`my_tasks`); «Взять» обязан идти через `core.take` (он проверяет навыки, `route_to`, занятость) и не рендерит детали недоступному. Функции без `cfg` (`get_task`, `cancel_task`, `executor_view`) читают `HEP_*` из окружения.
 - `get_task`/`list_tasks`/`cancel_task` проходят `mandate.load_owned` (R23), а не `load_checked`: отозванный или истёкший мандат не мешает читать и закрывать открытые задачи. `available_tasks` открывает write-транзакцию и стоит O(задач × исполнителей) — для прототипа допустимо.
-- Имена исполнителей наружу — только псевдонимом. В базе `history.actor` пишется как есть: агент — `agent_id`, принципал — `principal`, таймеры — `система` / `auto`, исполнитель — свой псевдоним, диспетчер — сырой `tg<id>` (`dispatch.py`, `review.resolve`; на нём держится R56, поэтому его не заменяют в базе). `views._history` (вид для агента) на всякий случай подменяет `tg<цифры>` псевдонимом, а действия диспетчера показывает как `диспетчер` (R61). `decided_by` — `agent | principal | auto | dispatcher`; `dispatcher` ставится и при решении спора в пользу исполнителя (`settled`), и в пользу заказчика (`refunded`, R61).
+- `wallet_view(conn, executor_id)` (R78; `views.py`, без авторизации, как `executor_view`): `balance` — баланс `executor:<id>`; `pending` — сумма `terms.net_to_executor` задач исполнителя в `accepted | submitted | disputed`; `movements` — последние `views.WALLET_ROWS = 5` движений счёта, новые сверху (`haatpay.history`, только чтение): `amount` (со знаком), `title` — название задачи по сделке выплаты (`payout.deal.id` → задача; у эмиссии и прочего `None`), `memo`, `at`. Деньги и `haatpay.py` не меняются.
+- Имена исполнителей наружу — только псевдонимом. В базе `history.actor` пишется как есть: агент — `agent_id`, принципал — `principal`, таймеры — `система` / `auto`, исполнитель — свой псевдоним, диспетчер — сырой `tg<id>` (`dispatch.py`, `review.resolve`; на нём держится R56, поэтому его не заменяют в базе). `views._history` (вид для агента) на всякий случай подменяет `tg<цифры>` псевдонимом, а действия диспетчера показывает как `dispatcher` (латиницей, `views.DISPATCHER_ACTOR`; R61, R77). `decided_by` — `agent | principal | auto | dispatcher`; `dispatcher` ставится и при решении спора в пользу исполнителя (`settled`), и в пользу заказчика (`refunded`, R61).
 
 `hep/core/dispatch.py` (**не** реэкспортируется фасадом):
 
@@ -626,8 +642,8 @@ def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None
 - Комментарий доработки (`review_task` с `decision='redo'`, агент или принципал) хранится как `extra.last_comment` (перезаписывается при каждом redo); `executor_view.redo_comment` читает его оттуда (R43).
 
 **Виды.**
-- `executor_view` только дополняется полями (`redo_comment`, `is_draft`, `draft_to_dispatcher`, `executor_alias`); `agent_id` в него **не** входит: исполнитель не видит, какой агент заказал задачу (R41; R29 в части `agent_id` отменено). Боту принципала `agent_id` дают `hep.core._task.load(conn, task_id)` (R41a), не документ задачи.
-- Вид для агента: `history.actor` диспетчера — `диспетчер`; `decided_by` — `agent | principal | auto | dispatcher`, `dispatcher` и после спора в пользу заказчика (`refunded`) (R61, M5). Сырой `tg<id>` остаётся в базе: R56 сравнивает с ним получателя.
+- `executor_view` только дополняется полями (`redo_comment`, `is_draft`, `draft_to_dispatcher`, `executor_alias`, `is_routed`, `previous_result`); `agent_id` в него **не** входит: исполнитель не видит, какой агент заказал задачу (R41; R29 в части `agent_id` отменено). Боту принципала `agent_id` дают `hep.core._task.load(conn, task_id)` (R41a), не документ задачи.
+- Вид для агента: `history.actor` диспетчера — `dispatcher`; `decided_by` — `agent | principal | auto | dispatcher`, `dispatcher` и после спора в пользу заказчика (`refunded`) (R61, M5). Сырой `tg<id>` остаётся в базе: R56 сравнивает с ним получателя.
 - `list_tasks`: ядро принимает `limit` до `views.LIST_LIMIT_MAX = 200` (по умолчанию 20; консоль этапа 1 вызывает с 200). Агенту `limit` 1..100: границу проверяет MCP-слой (`bad_input`), `state` — строка или список, краткий вид (R27, R42). Примечание финального ревью: комментарий у `LIST_LIMIT_MAX` обещает перевести консоль на 100 (T51), но `hep/cli/commands/tasks.py` по-прежнему передаёт 200; граница остаётся 200.
 
 **Граница доверия.** Каждая функция `hep/core/dispatch.py` (включая чтение: `list_*`, `describe_template`) принимает ключевой `dispatcher_id` и `cfg=None` и первой проверяет `executors.is_dispatcher` → иначе `forbidden`, до любого чтения и записи (R50). `describe_template(conn, ref, *, dispatcher_id, cfg=None)` видит приватный черновик любого принципала и зовёт `templates.describe` с `principal_id` владельца записи (R31).
@@ -635,6 +651,24 @@ def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None
 **Открытые вопросы (не решения; нужны решения владельца).**
 - M6 — **известное ограничение 0.0, исправление в 0.1 (R65)**: при решении спора в пользу исполнителя (`task.settled`, `decided_by: dispatcher`) остальные диспетчеры не получают «Спор закрыт» (`render_refunded` шлёт его при решении в пользу заказчика). Их кнопки спора остаются живыми; нажатие отвечает «Спор уже решён». Решение меняет таблицу получателей событий.
 - M7 — **решено (R66)**: `dispatch.block_template` в той же транзакции отклоняет задачи этой версии в `pending` (`extra.rejection.reason = «черновик заблокирован: …»`, `_task.finish_refund(to='rejected', actor=dispatcher_id)`) и возвращает запись версии с полем `rejected_tasks: [task_id, …]`.
+
+### Правила ядра после живого прогона (R68–R86)
+
+Исправления по `journal/smoke-2026-11-14.md`; номера — в [rulings.md](rulings.md).
+
+**Название задачи (R69, R69a, R70).** Необязательное поле шаблона `task_title` (схема `$defs/task_title`: строка 3–120, есть в корне и в `inline_template`). `slots.render` отдаёт `title`; `human` кладёт его в `task.rendered.title` и проверяет стоп-листом (второй вызов `moderation.check_rendered({"brief": title})`). `views.task_title(task, content) -> str` — `rendered.title` или (старые задачи без него) `title` шаблона; его берут `executor_view.title`, `agent_view.title` (поле `title` есть в ответе `human` и `get_task`, в `list_tasks` нет), `dispatch.list_pending` (`title` — название задачи, новое `template_title` — название шаблона). `drafts.expand` переносит `task_title` из описания на месте, `drafts._r2_texts` и `moderation.check_description` проверяют его. Стартовые шаблоны `@0.0.1` правились на месте (R70): `walk` → `"Прогулка: {place.name}"`, `ui_test` → `"Проверка: {feature}"`, `review_merge` → `"{title}"`.
+
+**Значения по умолчанию и радиус (R71).** `create._fill_defaults(schema, input)` — копия `input` со значениями `default` из `input_schema` (рекурсивно по `properties` объектов, которые агент передал; только для отсутствующих ключей; переданное, в том числе `null`, не перетирается) — до `_validate_input` и рендера. `request_hash` считается по исходному `input` агента, в задаче хранится `input` с подставленными значениями. `walk.checkin.near` без `radius_m`: радиус — `place.radius_m` агента или `default: 1000`. `views.terms_view` добавляет `terms.near = {слот: radius_m}` (из `rendered.near`; слоты без радиуса не попадают; ключа нет, если не осталось ни одного).
+
+**Адресный отказ и получатели (R72, R73, R76, R84).**
+- `events._offer_recipients(conn, task_id, excluded=())` вычитает `task.excluded` (отказавшихся) из получателей `task.cancelled` / `task.expired` невзятой задачи (R72); текущий исполнитель получает их как раньше.
+- Отказ адресата (`route_to`) закрывает задачу сразу (`lifecycle._after_abort` → `expire(..., recipients=[])`, `finish_refund`, резерв снят, исход `closed`, всё в транзакции `abort`) — это уже было (R59/R60); R73 закреплён тестами. `views.next_hint` для `offered` с непустым `aborts` — нейтральная формулировка (R75a): в `aborts` пишут и отказ, и таймаут. «исполнитель не завершил задачу (причина в aborts): ждите другого исполнителя или отмените cancel_task». Для `expired` — «задача завершена».
+- Принципал, которому доставлен `task.submitted` этой задачи (`delivered_at IS NOT NULL`), добавляется к получателям `task.redo`, `task.settled`, `task.disputed`, `task.refunded` (`events.PRINCIPAL_DECISION_KINDS`, `_principal_after_submitted`); порядок: исполнитель, диспетчеры, принципал; `_unique`.
+- `review._redo` ставит `review_by = None`; следующая сдача (`lifecycle.submit`) и возврат в `submitted` (`_after_abort`) ставят новый (R84).
+
+**Прежний результат (R75, R75a).** `view_for_executor` добавляет `previous_result` (результат задачи), только если `state == accepted`, `redo_count > 0` и последняя запись `submitted` в `history` сделана текущим исполнителем (`actor` — его псевдоним, `views._submitted_by_current`). В вид для агента поле **не** входит. `is_routed = bool(task.route_to)` (R78).
+
+**`my_tasks` и `disputed` (R86).** `lifecycle.my_tasks` отдаёт `accepted`, `submitted`, `disputed` (порядок прежний). Всё, что в боте решает по `my_tasks`, можно ли продолжать диалог, работает только с `accepted` (`dialog._accepted`, `_resolve`).
 
 ### События — `core/events.py`
 
@@ -651,13 +685,13 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `task.pending` | `{}` | диспетчеры |
 | `task.offered` | `{}` | подходящие исполнители (навыки — по снимку `terms.skills`, запасной путь `assessed.skills`; R34): есть навыки шаблона (у диспетчера все), совпадает `route_to` (если задан), не в `excluded`, нет задачи в `accepted` |
 | `task.submitted` | `{}` | принципал, если `principal_recipient` не `None` |
-| `task.redo` | `{comment, by}` | исполнитель задачи |
-| `task.settled` | `{net, fee, decided_by}` | исполнитель задачи |
-| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
+| `task.redo` | `{comment, by}` | исполнитель задачи; принципал, если ему доставлен `task.submitted` этой задачи (R76) |
+| `task.settled` | `{net, fee, decided_by}` | исполнитель задачи; принципал — как у `task.redo` (R76) |
+| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40), кроме `task.excluded` (R72) |
 | `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`; по `work_by` без сдачи всегда `closed`, R60) | исполнитель, у которого вышел срок |
-| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40). Явные `recipients=[]`: адресат нажал «Скрыть» (R59), задача закрыта после abort/timeout исполнителя, уже получившего своё уведомление (R46a) |
-| `task.disputed` | `{reason, by}` | исполнитель и диспетчеры |
-| `task.refunded` | `{}` | исполнитель и диспетчеры, кроме того, кто сам решил спор (последний `history.actor` = получатель; он уже получил подтверждение от бота; R56) |
+| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40), кроме `task.excluded` (R72). Явные `recipients=[]`: адресат нажал «Скрыть» (R59), задача закрыта после abort/timeout исполнителя, уже получившего своё уведомление (R46a) |
+| `task.disputed` | `{reason, by}` | исполнитель и диспетчеры; принципал — как у `task.redo` (R76) |
+| `task.refunded` | `{}` | исполнитель и диспетчеры, кроме того, кто сам решил спор (последний `history.actor` = получатель; он уже получил подтверждение от бота; R56); принципал — как у `task.redo` (R76) |
 | `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |
 | `template.created` | `{ref, agent_id}` | диспетчеры |
 | `pay.*` | объект ХаатПэй | никому |
@@ -666,7 +700,7 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 
 ### Вид задачи для агента
 
-Ровно как `docs/agent-interface.md#задача-в-ответе` (строки 331–373). Плюс для ответа `human`: блоки `terms`, `notices`, а в `template` — `screened` и `created` (`agent-interface.md#ответ`, строки 171–190). Что убирать: `path` у фото, `executor_id`, `chat_id`, `username` исполнителя; `result` и `evidence` — только начиная с `submitted`.
+Ровно как `docs/agent-interface.md#задача-в-ответе`, включая `title` (название задачи, R69). Плюс для ответа `human`: блоки `terms` (с `terms.near`, R71), `notices`, а в `template` — `screened` и `created` (`agent-interface.md#ответ`). Что убирать: `path` у фото, `executor_id`, `chat_id`, `username` исполнителя; `result` и `evidence` — только начиная с `submitted`.
 
 ## 9. Транспорт
 
@@ -699,11 +733,18 @@ class ChatAdapter(Protocol):
     def answer_button(self, callback_id: str, text: str | None = None) -> None: ...
     def send_photos(self, chat_id: int, photos: list[bytes]) -> None: ...      # альбом до 10
     def download(self, file_id: str) -> bytes: ...
+    def edit_text(self, chat_id: int, message_id: int, text: str, buttons: list[list[Button]] | None = None) -> None: ...   # R76/R79: правка текста и кнопок (None — без кнопок)
+    def set_commands(self, commands: list[tuple[str, str]]) -> None: ...      # R83: меню «/» (setMyCommands)
+    def get_me(self) -> dict: ...                                            # R83: getMe — {id, username, first_name, …}
 
 class FakeAdapter:
     """Для тестов: inbox — очередь входящих (push_text/push_button/push_location/push_photo);
     outbox — список {'chat_id','text','buttons','kind','message_id'}; files: {file_id: bytes};
-    last(chat_id) — последнее сообщение; buttons(chat_id) — плоский список кнопок последнего сообщения с кнопками."""
+    last(chat_id) — последнее сообщение; buttons(chat_id) — плоский список кнопок последнего сообщения с кнопками.
+    edit_text правит запись outbox на месте и пишет в edits [{chat_id, message_id, text, buttons}]; history(chat_id, message_id) —
+    тексты сообщения по порядку правок; неизвестное сообщение — TelegramError («message to edit not found»), как у Telegram.
+    commands — последний set_commands; me — ответ get_me (по умолчанию username 'fake_bot').
+    TelegramAdapter.edit_text: buttons=None → {"inline_keyboard": []}; «message is not modified» глотается, остальные ошибки поднимаются."""
 ```
 
 ### Бот — `hep/bot/app.py`
@@ -715,6 +756,9 @@ class Ctx:
     executor: dict; is_dispatcher: bool
     ev: Incoming
     def reply(self, text, buttons=None) -> int
+    def remember_card(self, task_id, role, kind, message_id, chat_id=None) -> None   # R76/R83a: chat_id по умолчанию — чат события
+    def cards(self, task_id) -> list[dict]                                           # карточки задачи (документ cards, раздел 8)
+    def forget_cards(self, task_id, targets) -> None                                 # R79b: targets — пары (chat_id, message_id) или словари с этими ключами; совпадение только по паре
     def expect_text(self, kind: str, payload: dict) -> None    # следующий InText этого чата уйдёт обработчику @awaiting(kind); payload обязан содержать until (R54, R57)
 
 def drop_wait(ctx, kind: str | None = None, task_id: str | None = None) -> bool   # R57: снять текущее ожидание, если оно совпадает по виду/задаче; True — если что-то снято
@@ -723,7 +767,11 @@ def command(name: str, role: str = "any")      # role: any | principal | dispatc
 def callback(prefix: str)                      # InButton с data 'prefix:…'; роль НЕ проверяется (см. ниже)
 def awaiting(kind: str)                        # обработчик ожидаемого текста; роль НЕ проверяется
 def renderer(kind: str)                        # notify: рендер события для получателя
-# renderer(kind)-функция: fn(conn, cfg, event, recipient, ctx) -> [(text, buttons, photos), …]   (R21)
+# renderer(kind)-функция: fn(conn, cfg, event, recipient, ctx) -> [(text, buttons, photos[, (role, kind)]), …]   (R21, R76a)
+#   Необязательный 4-й элемент `(role, kind)` — карточка: `notify.deliver_pending` после отправки запоминает её в реестре
+#   (`app.remember_card` + поля `text`, `lines` записи, раздел 8), и следующее событие задачи правит её (`edit_text`: строка исхода,
+#   кнопок нет). Карточки: executor/offer, principal/submitted (рендерер и /review), dispatcher/pending, dispatcher/dispute.
+#   3-элементные кортежи работают как раньше.
 #   event — строка store.pending_deliveries (event_id, kind, task_id, data, created_at); recipient — 'tg<chat_id>';
 #   ctx — обычный Ctx получателя, собранный notify.deliver_pending на эту доставку (executor из базы или минимальный
 #   словарь, is_dispatcher по R10, ev — синтетический Incoming из его чата, adapter — адаптер бота); благодаря ему
@@ -738,7 +786,12 @@ class Bot:
         '/cmd' → @command (перед обработкой `drop_wait`); иначе → dialog.on_input. Просроченное ожидание (`until` прошёл)
         снимается, а текст уходит в dialog.on_input (R54, R57). Затем core.sweep, затем notify.deliver_pending.
         Исключение в обработчике логируется и не роняет цикл."""
-    def run_forever(self) -> None
+    def startup(self, out=None) -> None                    # R83: getMe + setMyCommands(MENU_COMMANDS) + баннер в out (по умолчанию stdout; цвет — только если out.isatty()); сбой Telegram — WARNING одной строкой
+    def banner(self, me: dict | None, color: bool = False) -> str   # имя бота, база, диспетчеры, мандат и баланс, число verified-шаблонов, «Готов, жду сообщений»; токен не печатается
+    def run_forever(self) -> None                          # TelegramNetworkError — WARNING одной строкой без traceback, пауза ERROR_SLEEP
+MENU_COMMANDS = [("tasks", "Доступные задачи"), ("my", "Мои задачи"), ("wallet", "Кошелёк и заработок"), ("help", "Справка")]   # команды диспетчера в меню не входят
+# `python -m hep.cli bot` и `python -m hep.bot` зовут `bot.startup()` перед `run_forever()` (R83a, R79b).
+# app.remember_card(conn, task_id, chat_id, role, kind, message_id) / cards_of(conn, task_id) / forget_cards(conn, task_id, targets) — те же функции модулем (их же зовёт notify).
 HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "hep.bot.dispatcher", "hep.bot.notify"]
 ```
 
@@ -753,8 +806,9 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 | `abort`, `abr` | `abort:<task_id>`, `abr:<task_id>:<0-3>` — причина; `abr:<task_id>:x` — «✖️ Отмена» под вопросом «Другое» | executor (T43) |
 | `ch` | `ch:<task_id>:<slot_idx>:<option_idx>` | slot_ui/choice (T11); регистрирует dialog |
 | `ck` | `ck:<task_id>:<slot_idx>:<item_idx>:<y\|n>` | slot_ui/checklist (T42); регистрирует dialog |
-| `ph` | `ph:<task_id>:<slot_idx>:done\|skip` | slot_ui/photo (T40); регистрирует dialog |
+| `ph` | `ph:<task_id>:<slot_idx>:done\|skip\|reset` — «✅ Готово», «⏭ Пропустить», «🗑 Переснять» (R75b) | slot_ui/photo (T40); регистрирует dialog |
 | `sk` | `sk:<task_id>:<slot_idx>` — «⏭ Пропустить» | dialog (T11) |
+| `kp` | `kp:<task_id>:<slot_idx>:<pass>` — «↩️ Оставить как было» при доработке; `<pass>` — целое, номер прохода из `dialog.pass` (время старта прохода в секундах, строго возрастает, `_next_pass`); кнопка срабатывает, только если `parts[3] == str(dlg["pass"])`; кнопка прошлого круга (после «Заново» или прежней доработки), другого прохода и старая 3-частная форма отвечают «Это уже неактуально» (R75b, T55) | dialog (T52) |
 | `sub`, `rst` | `sub:<task_id>`, `rst:<task_id>` — «📤 Сдать», «↩️ Заново» | dialog (T11) |
 | `pr` | `pr:<task_id>:acc\|redo\|disp`; `pr:<task_id>:cancel` — «✖️ Отмена» под запросом комментария | principal (T44) |
 | `dp` | `dp:<task_id>:ok\|no`; `dp:<task_id>:cx` — «✖️ Отмена» под запросом причины отклонения | dispatcher (T45) |
@@ -774,14 +828,19 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 8. Если диалог стартует или перезапускается (`start`, `start_redo`, `resume`), пока жив ожидающий текст другой роли, бот добавляет строку «Жду <что> по „<title>“ — ✖️ Отмена» с кнопкой отмены этого ожидания (`wait_flow.cancel`).
 
 **Диалог.**
-- Сводка «Проверьте ответы» показывает `one_line(prompt, 40)` слота (имя слота — если `prompt` пуст); номер шага — «Шаг k. » без знаменателя (условные слоты не дают прыжков `[1/1]` → `[2/2]`). Префикс формирует только `slot_ui.header(task, idx)`; слот-модули зовут `header`, сами номер не пишут, их тесты текст префикса не проверяют (R38, R39).
+- Сводка «Проверьте ответы», карточка черновика (`task.pending`) и карточка спора подписывают слот `slot_ui.slot_label(slot) -> str` (R79, R79a, R79b; пишет T49, зовут T52 и T54): первая фраза `prompt` — до `.`, `?` или `!`, за которыми пробел или конец строки (точка в «1.5» не конец), не короче 3 и не длиннее 40 знаков (`LABEL_MIN`, `LABEL_LIMIT`); иначе `one_line(prompt, 40)`; пустой `prompt` — имя слота. Номер шага — «Шаг k. » без знаменателя (условные слоты не дают прыжков `[1/1]` → `[2/2]`). Префикс формирует только `slot_ui.header(task, idx)`; слот-модули зовут `header`, сами номер не пишут, их тесты текст префикса не проверяют (R38, R39). У чек-листа «Шаг k.» стоит только в вопросе слота (первый пункт), следующие пункты — «Пункт n/N: …» (R79).
+- **Доработка (R75, R75b, R80).** Диалог берёт `executor_view["previous_result"]` при старте любым путём (`start`, `start_redo`, `resume`; старый документ без `prev` дополняется из вида в `_resolve`) и хранит в `dialog.prev`. Слоту с прежним ответом движок кладёт `task["previous"] = {value, text: "Было: <summary>", keep: [кнопка kp:<task>:<idx>:<pass>]}`; кнопка `kp` (регистрирует `dialog`) записывает копию прежнего значения в `answers` без новой проверки (её сделает `core.submit`) и идёт дальше. «↩️ Заново» (`rst`) и возврат к слоту после `bad_result` `prev` не трогают. Шапка доработки — `dialog.TEXT_REDO` «✏️ Заказчик просит доработать: <комментарий>» (комментарий вставляется как есть, без добавленной точки; точку по условию, `_sentence`, ставит только уведомление `notify.render_redo` для занятого исполнителя) и сразу под ней `TEXT_UNTIL` «⏰ Сдать до …»; `notify.render_redo` сам ничего не шлёт, когда диалог стартует (отдельное уведомление — только если человек занят другим заданием).
+- **Диалог и `disputed` (R86).** `dialog._resolve` продолжает диалог только по `accepted`; для `submitted` — «Задание уже сдано», `disputed` — «Задание на рассмотрении у диспетчера», прочее — «Задание уже недоступно»; диалог очищается, ожидание остаётся.
 - `dialog._slot_button` принимает кнопки слота из 3–5 частей (`ck:<task>:<idx>:<item>:y|n` — пять) (R47).
 - Очистка диалога после `abort` (T43) и при `task.cancelled`/`timeout`/`expired` (T46) делается в собственной `store.tx`: `store.doc_get('dialog', executor_id)`, и если его `task_id` совпадает с задачей события — удалить или сбросить через `store.doc_put`; сам `hep/bot/dialog.py` для этого не меняют (R32).
 
 **Уведомления.**
-`task.redo`: сообщение исполнителю идёт через `ctx.reply` до сообщений `dialog.start_redo`; повтор доставки может повторить уведомление (R56). При доставке задача должна быть `accepted` у этого получателя, иначе `[]`; диспетчерская часть `task.disputed` шлётся, только пока задача ещё `disputed`.
+`task.redo`: диалог доработки стартует сразу (`dialog.start_redo`) и сам несёт комментарий и срок, рендерер возвращает `[]` (R80; R56 о порядке сообщений устарел). Занят другим заданием — одно сообщение с комментарием, сроком и «Вернитесь к доработке через /my». При доставке задача должна быть `accepted` у этого получателя, иначе `[]` (принципалу тоже — ему только правка карточки, R76); диспетчерская часть `task.disputed` шлётся, только пока задача ещё `disputed`.
+- **Правка карточек (R76, R76a).** После успешной отправки (или пустого рендера) и до `mark_delivered` `notify._refresh_cards` правит карточки задачи в чате получателя по виду события: `task.cancelled|expired` — предложение у не бравших, присланное рассылкой `task.offered` («⛔ Отменено» / «⏰ Срок вышел»; у взявшего предложение молча забывается; предложения из `/start` и `/tasks` в реестр не попадают и остаются с кнопками); для «📥 Сдано» — «✅ Принято агентом|вами|автоматически», «✏️ Возвращено на доработку», «⚖️ Открыт спор» (карточка остаётся до решения спора), «⚖️ Спор решён в пользу исполнителя|заказчика», «⛔ Отменено», «⏰ Срок вышел»; черновик в `pending` — «✅ Одобрено», «⛔ Отклонено»; спор — «⚖️ Спор решён в пользу …». Кнопки диспетчера (`dp`, `dr`, `/resolve`) правят свою карточку сразу (`notify.close_pressed`, `close_cards`); кнопки принципала — `clear_buttons`, текст правит событие. Принципал по `task.redo|settled|disputed|refunded` **ничего не получает, кроме правки**. Сбой `edit_text`: `TelegramNetworkError` — WARNING, карточка остаётся в реестре без изменений (следующее событие задачи попробует снова); любая другая ошибка — WARNING, карточка забыта; доставка в обоих случаях идёт дальше. Длинный текст обрезается так, чтобы строка исхода осталась видна. Известное ограничение 0.0: предложения у тех, кто не взял задачу, остаются с кнопками, когда её взял другой (кнопка отвечает «Задание уже недоступно»; как R65, в 0.1).
+- Рендерер `task.refunded` исполнителю: «⚖️ Спор по „<название>“ решён в пользу заказчика: <причина спора>. Награды не будет — хаатики вернулись заказчику» (R77). Карточка спора диспетчеру: `dispatcher.dispute_message(ctx, task)` + `dispute_photos(ctx, task)` (бриф, комментарии доработок из `history`, причина, результат по `slot_label` с расстоянием, фото альбомом).
+- **Старт и кнопки (R81, R82).** Кнопки принципала проверяют лимит доработок и `work_by` **до** запроса текста. Карточка `task.pending` содержит слоты с вопросами и вариантами и строку «Название: …»; `template.created` не шлётся, если в том же шаге доставки получателю уже доставлена карточка `task.pending` той же версии (`template.created` разбирается в конце шага). В карточке шаблона `screened` называется «одобрен диспетчером».
 - `task.refunded` «Спор закрыт» не шлётся тому диспетчеру, который сам решил спор (последний `history.actor` = получатель), остальным шлётся (R56). Для решения в пользу исполнителя такого сообщения нет — открытый вопрос M6 (раздел 8).
-- `task.cancelled`/`task.expired` по невзятой задаче получают только те, кому `task.offered` доставлен (R35, R40); текст «⛔ Предложение „<title>“ отменено» / «закрыто: срок вышел»; кнопки старого предложения не убираются (кнопка отвечает «Задание уже недоступно»). Для адресата, нажавшего «Скрыть», получателей нет (R59).
+- `task.cancelled`/`task.expired` по невзятой задаче получают только те, кому `task.offered` доставлен (R35, R40); текст «⛔ Предложение „<title>“ отменено» / «закрыто: срок вышел», кроме отказавшихся (R72); само предложение правится (см. «Правка карточек»; прежняя фраза R35 об оставшихся кнопках устарела). Для адресата, нажавшего «Скрыть», получателей нет (R59).
 
 ### Слот в боте — `hep/bot/slot_ui/<type>.py`
 
@@ -793,10 +852,12 @@ def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]
     """('stay', None) — ждём дальше (ответ человеку отправлен); ('done', value) — значение в форме result;
     ('skip', None) — пропуск необязательного. Неподходящий ввод → подсказка и ('stay', None)."""
-def summary(slot: dict, value) -> str          # '3 фото', '✅ ❌ ✅', 'merged', начало текста…
+def summary(slot: dict, value) -> str          # '3 фото', '4/4 ✅' или '3/4 ✅ · ❌ <пункт>', '📍 64 м от места', 'merged', начало текста…
+# необязательные хуки (R75b): can_keep(state: dict) -> bool — «Оставить как было» ещё актуальна (checklist: пока нет новых отметок);
+#                              on_keep(ctx, slot: dict, value) -> None — действие при «Оставить» (location убирает reply-клавиатуру)
 ```
 
-**Экспорт модуля слота (контракт для T40–T42).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary` и, если у слота есть свои кнопки, необязательный `BUTTON_PREFIX`. **Модуль не регистрирует `@callback` для своего префикса**: это делает `dialog.py` (при загрузке слот-модулей `callback(BUTTON_PREFIX)`), иначе будет `ValueError: callback уже зарегистрирован`. Движок сам проверяет задание, фазу, индекс и тип слота, отсеивает устаревшие и чужие кнопки («Это уже неактуально») и передаёт нажатие в `handle(..., ev=InButton)`. Формат кнопки — `<prefix>:<task_id>:<slot_idx>[:…]`, `slot_idx` — номер среди активных слотов (`dialog['index']`). Значение проверяет движок (`slots.check_value`), поэтому модуль возвращает `('done', значение)` как есть и сам шлёт только подсказки о неверном типе ввода. Помощники в `slot_ui/__init__.py`: `header(task, idx)` («Шаг k. », без знаменателя; R38, R39), `skip_row(task, idx)` (кнопка `sk:<task_id>:<idx>` для любого необязательного слота), `one_line(text, limit)`. Кнопки `sk`, `sub`, `rst` и `ch` регистрирует `dialog.py` (R7).
+**Экспорт модуля слота (контракт для T40–T42).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary` и, если у слота есть свои кнопки, необязательный `BUTTON_PREFIX`. **Модуль не регистрирует `@callback` для своего префикса**: это делает `dialog.py` (при загрузке слот-модулей `callback(BUTTON_PREFIX)`), иначе будет `ValueError: callback уже зарегистрирован`. Движок сам проверяет задание, фазу, индекс и тип слота, отсеивает устаревшие и чужие кнопки («Это уже неактуально») и передаёт нажатие в `handle(..., ev=InButton)`. Формат кнопки — `<prefix>:<task_id>:<slot_idx>[:…]`, `slot_idx` — номер среди активных слотов (`dialog['index']`). Значение проверяет движок (`slots.check_value`), поэтому модуль возвращает `('done', значение)` как есть и сам шлёт только подсказки о неверном типе ввода. Помощники в `slot_ui/__init__.py`: `header(task, idx)` («Шаг k. », без знаменателя; R38, R39), `skip_row(task, idx)` (кнопка `sk:<task_id>:<idx>` для любого необязательного слота), `one_line(text, limit)`, `slot_label(slot)` (R79a). В доработке (R75) `task["previous"]` — `{value, text, keep}` текущего слота (ключа нет вне доработки или без прежнего ответа): модуль дописывает `previous["text"]` и ряд `previous["keep"]`; фото слот-модуль засевает набор из `previous["value"]`. Фото-слот (R79): одно сообщение-счётчик на слот (`state["counter"]` — его `message_id`), на каждое фото — `ctx.adapter.edit_text`; правка не удалась или `message_id` нет — новое сообщение; на `max` — счётчик без кнопок, «Это максимум — N фото» и `('done', …)`. Кнопки `sk`, `sub`, `rst` и `ch` регистрирует `dialog.py` (R7).
 
 `dialog.py` (T11): `start(ctx, task_id)`, `start_redo(ctx, task_id, comment)`, `on_input(ctx)`, `resume(ctx)`, реестр `SLOT_UI = {type: module}`; `on_input` проверяет значение ещё раз через `slots.check_value` перед записью в `answers`. Каждый ввод и кнопка перепроверяют задачу через `core.my_tasks` (только свои, R19).
 
