@@ -24,7 +24,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50 | opus-impl |
+| 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50, T34, T37 | opus-impl |
 
 ## 🟪 На ревью (0)
 
@@ -80,7 +80,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | ✅ | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
 | ✅ | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33, T45, T48 | sonnet-impl |
-| 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50 | opus-impl |
+| 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50, T34, T37 | opus-impl |
 | ✅ | T37 | [После прогона — ядро: адресный отказ закрывает задачу, получатели событий, review_by](tasks/T37-core-lifecycle-events.md) | sonnet + advisor | T27, T35 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
@@ -258,6 +258,8 @@ flowchart LR
   T27 --> T36
   T35 --> T36
   T50 --> T36
+  T34 --> T36
+  T37 --> T36
   T27 --> T37
   T35 --> T37
   T11 --> T40

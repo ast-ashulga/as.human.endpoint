@@ -8,8 +8,8 @@ status: in_progress
 model: opus
 advisor: true
 owner: opus-impl
-depends_on: [T27, T35, T50]
-files: [spec/template.schema.json, spec/templates/walk.yaml, spec/templates/ui_test.yaml, spec/templates/review_merge.yaml, hep/slots.py, hep/core/create.py, hep/core/views.py, hep/core/dispatch.py, hep/core/__init__.py, tests/test_slots.py, tests/test_views.py, tests/test_templates_load.py, tests/test_human.py, tests/test_dispatch_core.py, tests/test_catalog.py, tests/test_core_skeleton.py, tests/test_core_base.py, tests/test_mcp_tools.py, tests/test_e2e_skeleton.py, tests/test_mcp_skeleton.py]
+depends_on: [T27, T35, T50, T34, T37]
+files: [spec/template.schema.json, spec/templates/walk.yaml, spec/templates/ui_test.yaml, spec/templates/review_merge.yaml, hep/slots.py, hep/core/create.py, hep/core/views.py, hep/core/dispatch.py, hep/core/__init__.py, tests/test_slots.py, tests/test_views.py, tests/test_templates_load.py, tests/test_human.py, tests/test_dispatch_core.py, tests/test_catalog.py, tests/test_core_skeleton.py, tests/test_core_base.py, tests/test_mcp_tools.py, tests/test_e2e_skeleton.py, tests/test_mcp_skeleton.py, hep/drafts.py, hep/moderation.py, tests/helpers.py, tests/test_drafts.py, tests/test_moderation.py, tests/test_notify.py, tests/test_offers.py, tests/test_principal_bot.py, tests/test_dispatcher_bot.py, tests/test_review.py]
 verify: pytest -q
 ---
 
