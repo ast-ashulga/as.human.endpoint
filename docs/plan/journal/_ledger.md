@@ -42,3 +42,4 @@
 - 2026-11-14  T30 impl done 035df7c (700 passed, advisor да) → ревью opus. Вопрос: дубль-черновик в deprecated → created=False, отказ оставлен create (T21). Выдана T50 sonnet-impl.
 - 2026-11-14  T23 fix 2 8e4e280 (791 passed; R46, R48) → ревью opus.
 - 2026-11-14  Выдана T44 sonnet-impl (база 4ad3e26).
+- 2026-11-14  T42 fix 1 4713f25 (684 passed; R47) → ревью. Выдана T51 haiku-impl.

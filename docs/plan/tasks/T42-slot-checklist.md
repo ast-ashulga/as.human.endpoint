@@ -4,7 +4,7 @@ title: Бот — слот checklist (пункты по одному, свои �
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: review
 model: haiku
 advisor: false
 owner: haiku-impl
