@@ -41,3 +41,4 @@
 - 2026-11-14  T41 ревью (sonnet): Approved; слит, done. Отложено T41: _dist дублирует slots._fmt_dist; «(lenient)» в сводке для strict:false; известное ограничение — живая трансляция слота 1 может закрыть второй слот location (движок не сверяет слот); sk: без remove_keyboard.
 - 2026-11-14  T30 impl done 035df7c (700 passed, advisor да) → ревью opus. Вопрос: дубль-черновик в deprecated → created=False, отказ оставлен create (T21). Выдана T50 sonnet-impl.
 - 2026-11-14  T23 fix 2 8e4e280 (791 passed; R46, R48) → ревью opus.
+- 2026-11-14  Выдана T44 sonnet-impl (база 4ad3e26).
