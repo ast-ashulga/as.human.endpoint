@@ -121,7 +121,8 @@ def test_pending_message_content_and_buttons(w):
     assert "🧪 Новый черновик ждёт одобрения" in text
     assert f"Шаблон: {rec['ref']} (создал test-agent для «" in text
     assert "Зайдите в кофейню и опишите капучино." in text
-    assert "Слоты: rating (choice) → why (text, если rating = bad) → photo (photo, 1)" in text
+    # R82: слоты — вопросы и варианты, как их увидит исполнитель
+    assert "Слоты:\n1. Оцените капучино — Хорошо / Плохо\n2. Что не так? (если «Плохо»)\n3. Фото чашки — 1 фото" in text
     assert f"Награда: {task['reward']} ħ · риск R1 (оценка платформы) · доказательность {task['terms']['evidence']}" in text
     assert "Адресовано: всем исполнителям" in text
     assert w.h.buttons(DISP) == [("✅ Одобрить", f"dp:{task['id']}:ok"), ("⛔ Отклонить", f"dp:{task['id']}:no")]
@@ -155,11 +156,13 @@ def test_pending_message_skipped_when_task_no_longer_pending(w):
 def test_pending_approve_flow(w):
     rec = w.draft()
     task = w.pending(rec)
-    w.h.press(DISP, f"dp:{task['id']}:ok", message_id=1)
+    card = _card(w, task)
+    original = card["text"]
+    w.h.press(DISP, f"dp:{task['id']}:ok", message_id=card["message_id"])
     assert "Одобрено, задание разослано" in w.h.texts(DISP)
     assert w.task(task)["state"] == "offered"
     assert w.version(rec)["screened"] is True
-    assert (DISP, 1) in w.h.adapter.cleared                         # кнопки старого сообщения убраны
+    assert card["text"] == f"{original}\n\n✅ Одобрено" and card["buttons"] is None    # R76: карточка поправлена
     # следующий шаг доставляет предложение подходящим исполнителям (у черновика навыков нет)
     w.h.step()
     assert any("Оценка капучино" in t for t in w.h.texts(QA))
@@ -217,10 +220,18 @@ def test_pending_reject_asks_reason_then_blocks(w):
     assert w.task(task)["state"] == "rejected"
 
 
-def _card_id(w, task):
-    """message_id карточки task.pending (сообщение с кнопкой «Отклонить» этой задачи)."""
-    return next(m["message_id"] for m in w.h.adapter.outbox if m["chat_id"] == DISP and m["buttons"]
+def _card(w, task):
+    """Карточка task.pending (сообщение с кнопкой «Отклонить» этой задачи) — запись outbox, правки видны в ней."""
+    return next(m for m in w.h.adapter.outbox if m["chat_id"] == DISP and m["buttons"]
                 and any(d == f"dp:{task['id']}:no" for row in m["buttons"] for _, d in row))
+
+
+def _card_id(w, task):
+    return _card(w, task)["message_id"]
+
+
+def _message(w, chat, message_id):
+    return next(m for m in w.h.adapter.outbox if m["chat_id"] == chat and m["message_id"] == message_id)
 
 
 def test_reject_by_text_clears_pending_card_buttons(w):
@@ -231,9 +242,11 @@ def test_reject_by_text_clears_pending_card_buttons(w):
     w.h.press_label(DISP, "Отклонить")
     assert w.awaiting(DISP)["payload"]["message_id"] == card
     assert (DISP, card) not in w.h.adapter.cleared
+    original = _message(w, DISP, card)["text"]
     w.h.send_text(DISP, "Персональные данные")
     assert w.task(task)["state"] == "rejected"
-    assert (DISP, card) in w.h.adapter.cleared
+    assert _message(w, DISP, card)["text"] == f"{original}\n\n⛔ Отклонено"            # R76
+    assert _message(w, DISP, card)["buttons"] is None
 
 
 def test_reject_text_after_task_gone_clears_card(w):
@@ -244,7 +257,8 @@ def test_reject_text_after_task_gone_clears_card(w):
     dispatch.approve_pending(w.conn, task_id=task["id"], dispatcher_id="tg1", cfg=w.cfg)     # успел другой
     w.h.send_text(DISP, "поздно")
     assert "Задание уже обработано" in w.h.texts(DISP)           # за ним может прийти само предложение
-    assert (DISP, card) in w.h.adapter.cleared
+    assert _message(w, DISP, card)["buttons"] is None
+    assert _message(w, DISP, card)["text"].endswith("\n\n✅ Одобрено")                # исход — по состоянию задачи
 
 
 def test_reject_reason_survives_restart(w):
@@ -345,6 +359,42 @@ def test_template_created_long_ref_has_no_button_but_hint(w):
     message = w.h.adapter.last(DISP)
     assert not message["buttons"]
     assert f"/template {rec['ref']}" in message["text"]
+
+
+def test_template_created_skipped_when_pending_card_of_same_version_delivered(w):
+    """R82: черновик и его первая задача в одном цикле — одно сообщение (карточка task.pending)."""
+    rec = w.draft(slots=SLOTS)
+    task = make_task(w.conn, template_ref=rec["ref"], state="pending", cfg=w.cfg)
+    with store.tx(w.conn):
+        events.emit(w.conn, "template.created", None, {"ref": rec["ref"], "agent_id": "claude-code"}, cfg=w.cfg)
+        events.emit(w.conn, "task.pending", task, {}, cfg=w.cfg)          # порядок в базе не важен
+    w.h.step()
+    [text] = w.h.texts(DISP)
+    assert "ждёт одобрения" in text and "Оцените капучино" in text
+    assert w.conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0] == 0
+
+
+def test_template_created_sent_when_pending_is_of_other_version_or_not_delivered(w):
+    rec, other = w.draft(), w.draft("Другой шаблон")
+    task = make_task(w.conn, template_ref=other["ref"], state="pending", cfg=w.cfg)
+    gone = make_task(w.conn, template_ref=rec["ref"], state="pending", cfg=w.cfg)
+    dispatch.approve_pending(w.conn, task_id=gone["id"], dispatcher_id="tg1", cfg=w.cfg)     # уже не pending
+    with store.tx(w.conn):
+        events.emit(w.conn, "task.pending", task, {}, cfg=w.cfg)
+        events.emit(w.conn, "task.pending", gone, {}, cfg=w.cfg)
+        events.emit(w.conn, "template.created", None, {"ref": rec["ref"], "agent_id": "claude-code"}, cfg=w.cfg)
+    w.h.step()
+    assert any(t.startswith(f"🧪 Новый черновик {rec['ref']}") for t in w.h.texts(DISP))
+
+
+def test_template_card_says_approved_by_dispatcher(w):
+    rec = w.draft()
+    w.h.send_text(DISP, f"/template {rec['ref']}")
+    assert "одобрен диспетчером: нет" in w.h.last_text(DISP)
+    assert "проверен платформой" not in w.h.last_text(DISP)
+    w.h.send_text(DISP, "/drafts")
+    assert "одобрен диспетчером: нет" in w.h.last_text(DISP)
+    assert "проверен платформой" not in w.h.last_text(DISP)
 
 
 def test_tv_button_unknown_template(w):
@@ -524,6 +574,27 @@ def test_all_command(w):
     w.h.send_text(DISP, "/all")
     text = w.h.last_text(DISP)
     assert t1["id"] in text and t2["id"] in text and "offered" in text and "pending" in text
+
+
+@pytest.mark.parametrize("winner, line", [("executor", "⚖️ Спор решён в пользу исполнителя"),
+                                          ("caller", "⚖️ Спор решён в пользу заказчика")])
+def test_dispute_button_edits_own_card_at_once(w, winner, line):
+    """R76: кнопка решения правит свою карточку сразу (строка исхода, без кнопок); повторной правки нет."""
+    task = w.disputed()
+    w.emit("task.disputed", task, {"reason": "не то место", "by": "agent"})
+    card = next(m for m in w.h.adapter.outbox if m["chat_id"] == DISP and m["buttons"])
+    original = card["text"]
+    w.h.press(DISP, f"dr:{task['id']}:{winner}", message_id=card["message_id"])
+    assert card["text"] == f"{original}\n\n{line}" and card["buttons"] is None
+    assert w.h.adapter.history(DISP, card["message_id"]) == [original, card["text"]]
+
+
+def test_resolve_command_edits_dispute_card(w):
+    task = w.disputed()
+    w.emit("task.disputed", task, {"reason": "не то место", "by": "agent"})
+    card = next(m for m in w.h.adapter.outbox if m["chat_id"] == DISP and m["buttons"])
+    w.h.send_text(DISP, f"/resolve {task['id']} caller")
+    assert card["text"].endswith("\n\n⚖️ Спор решён в пользу заказчика") and card["buttons"] is None
 
 
 def test_resolve_command_and_buttons(w):
