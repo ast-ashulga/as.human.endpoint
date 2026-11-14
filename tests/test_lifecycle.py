@@ -697,3 +697,20 @@ def test_routed_abort_close_failure_rolls_back_whole_abort(env, monkeypatch):
     assert t["state"] == "accepted" and t["executor_id"] == "tg2" and t["aborts"] == []
     assert events_of(conn, tid, "task.aborted") == [] and events_of(conn, tid, "task.expired") == []
     assert ledger(conn)["reserved"] == reserved and haatpay.audit(conn)["ok"]
+
+
+# ---------------------------------------------------------------------------------------------- my_tasks: спор (T38)
+
+def test_my_tasks_includes_disputed_only_for_its_executor(env):
+    """R78: задача в споре видна исполнителю в `my_tasks`, чужому исполнителю — нет."""
+    cfg, conn = env
+    tid = mk(conn, cfg, state="disputed", executor_id="tg2")["id"]
+    assert [(v["task_id"], v["state"]) for v in my_tasks(conn, "tg2")] == [(tid, "disputed")]
+    assert my_tasks(conn, "tg3") == []
+
+
+def test_my_tasks_excludes_settled_and_refunded(env):
+    cfg, conn = env
+    mk(conn, cfg, state="settled", executor_id="tg2")
+    mk(conn, cfg, state="refunded", executor_id="tg2")
+    assert my_tasks(conn, "tg2") == []
