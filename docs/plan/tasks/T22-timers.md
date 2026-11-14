@@ -4,10 +4,10 @@ title: Таймеры — ленивая проверка сроков и sweep
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: opus-impl
 depends_on: [T23, T24]
 files: [hep/core/timers.py, tests/test_timers.py]
 verify: pytest -q tests/test_timers.py

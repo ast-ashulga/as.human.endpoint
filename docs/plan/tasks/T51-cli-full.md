@@ -4,7 +4,7 @@ title: Консоль — seed-walks, просмотр, review, cancel, wallet, 
 wave: 2
 stage: 5
 lane: cli
-status: in_progress
+status: review
 model: haiku
 advisor: false
 owner: haiku-impl
