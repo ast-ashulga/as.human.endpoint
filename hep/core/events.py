@@ -1,18 +1,22 @@
-"""emit и получатели (T06, упрощённо; таблицу получателей доводит T25).
+"""emit и получатели: таблица `contracts.md` §8 «События».
 
-T06 знает двух получателей: подходящих исполнителей для `task.offered` и исполнителя
-задачи для событий, адресованных ему. Остальные события (`task.pending`, `task.submitted`,
-`template.created`, диспетчерская часть `task.disputed`/`task.refunded`) пока уходят без
-получателей: событие пишется, доставки нет (T25).
+Кому что уходит: `task.offered` — подходящим исполнителям; `task.pending`, `template.created` —
+диспетчерам; `task.submitted` — принципалу (если он писал боту); `task.redo|settled|timeout` —
+исполнителю задачи; `task.disputed|refunded` — исполнителю и диспетчерам (без дублей);
+`task.cancelled|expired` — исполнителю, а по задаче, которую никто не взял, — всем адресатам её
+`task.offered` (R35); `task.rejected|aborted` и `pay.*` — никому.
 """
 from hep import store
 from hep.core import executors
 
-# События, которые получает исполнитель задачи (contracts.md §8, таблица получателей)
-EXECUTOR_KINDS = frozenset({
-    "task.redo", "task.settled", "task.cancelled", "task.timeout", "task.expired",
-    "task.disputed", "task.refunded",
-})
+# Только исполнитель задачи (если он есть)
+EXECUTOR_KINDS = frozenset({"task.redo", "task.settled", "task.timeout"})
+# Исполнитель, а если задачу никто не взял, — все адресаты её `task.offered` (R35)
+UNTAKEN_TO_OFFERED_KINDS = frozenset({"task.cancelled", "task.expired"})
+# Исполнитель и диспетчеры
+EXECUTOR_AND_DISPATCHER_KINDS = frozenset({"task.disputed", "task.refunded"})
+# Диспетчеры
+DISPATCHER_KINDS = frozenset({"task.pending", "template.created"})
 
 
 def emit(conn, kind: str, task: dict | None, data: dict | None = None, *,
@@ -28,17 +32,46 @@ def emit(conn, kind: str, task: dict | None, data: dict | None = None, *,
 
 
 def _default_recipients(conn, kind: str, task: dict | None, cfg) -> list[str]:
+    if kind in DISPATCHER_KINDS:
+        return dispatcher_ids(conn, _cfg(cfg))
     if task is None:
         return []
+    executor_id = task.get("executor_id")
     if kind == "task.offered":
-        if cfg is None:
-            from hep.config import load_config
-
-            cfg = load_config()
-        return eligible_executors(conn, task, cfg)
-    if kind in EXECUTOR_KINDS and task.get("executor_id"):
-        return [task["executor_id"]]
+        return eligible_executors(conn, task, _cfg(cfg))
+    if kind == "task.submitted":
+        mandate = store.doc_get(conn, "mandate", task["mandate_id"]) if task.get("mandate_id") else None
+        recipient = principal_recipient(conn, mandate) if mandate else None
+        return [recipient] if recipient else []
+    if kind in EXECUTOR_KINDS:
+        return [executor_id] if executor_id else []
+    if kind in UNTAKEN_TO_OFFERED_KINDS:
+        return [executor_id] if executor_id else _offer_recipients(conn, task["id"])
+    if kind in EXECUTOR_AND_DISPATCHER_KINDS:
+        return _unique(([executor_id] if executor_id else []) + dispatcher_ids(conn, _cfg(cfg)))
     return []
+
+
+def _cfg(cfg):
+    """`cfg=None` читается из окружения только когда нужен."""
+    if cfg is not None:
+        return cfg
+    from hep.config import load_config
+
+    return load_config()
+
+
+def _unique(ids: list[str]) -> list[str]:
+    return list(dict.fromkeys(ids))
+
+
+def _offer_recipients(conn, task_id: str) -> list[str]:
+    """Все адресаты `task.offered` этой задачи — доставленные и ещё нет, без дублей (R35)."""
+    rows = conn.execute(
+        "SELECT d.recipient FROM event_delivery d JOIN events e ON e.id = d.event_id "
+        "WHERE e.kind = 'task.offered' AND e.task_id = ? ORDER BY d.event_id, d.recipient", (task_id,),
+    ).fetchall()
+    return _unique([r["recipient"] for r in rows])
 
 
 def _required_skills(conn, task: dict) -> list[str]:
