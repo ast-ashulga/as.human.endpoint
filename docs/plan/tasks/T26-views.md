@@ -4,7 +4,7 @@ title: Представления — задача для агента, спис
 wave: 2
 stage: 2
 lane: core
-status: review
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
