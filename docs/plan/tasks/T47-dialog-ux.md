@@ -4,10 +4,10 @@ title: Бот — UX диалога (подписи в сводке, номер 
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: haiku
 advisor: false
-owner: ""
+owner: haiku-impl
 depends_on: [T11, T13]
 files: [hep/bot/dialog.py, hep/bot/slot_ui/__init__.py, tests/test_dialog.py]
 verify: pytest -q tests/test_dialog.py
