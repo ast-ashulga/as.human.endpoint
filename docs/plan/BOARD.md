@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** █████████████░░░░░░░ 42/63 (67%)
+**Всего:** ██████████████░░░░░░ 43/63 (68%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,7 +12,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `████████████████░░░░ 27/33 (82%)` |
+| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `█████████████████░░░ 28/33 (85%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
@@ -20,12 +20,11 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 —
 
-## 🟨 В работе (2)
+## 🟨 В работе (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
 | 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50 | opus-impl |
-| 🟨 | T37 | [После прогона — ядро: адресный отказ закрывает задачу, получатели событий, review_by](tasks/T37-core-lifecycle-events.md) | sonnet + advisor | T27, T35 | sonnet-impl |
 
 ## 🟪 На ревью (0)
 
@@ -82,7 +81,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
 | ✅ | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33, T45, T48 | sonnet-impl |
 | 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50 | opus-impl |
-| 🟨 | T37 | [После прогона — ядро: адресный отказ закрывает задачу, получатели событий, review_by](tasks/T37-core-lifecycle-events.md) | sonnet + advisor | T27, T35 | sonnet-impl |
+| ✅ | T37 | [После прогона — ядро: адресный отказ закрывает задачу, получатели событий, review_by](tasks/T37-core-lifecycle-events.md) | sonnet + advisor | T27, T35 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
@@ -424,7 +423,7 @@ flowchart LR
   style T34 fill:#c8f7c5
   style T35 fill:#c8f7c5
   style T36 fill:#fff3b0
-  style T37 fill:#fff3b0
+  style T37 fill:#c8f7c5
   style T40 fill:#c8f7c5
   style T41 fill:#c8f7c5
   style T42 fill:#c8f7c5
