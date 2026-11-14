@@ -215,17 +215,14 @@ def test_unknown_template_and_mask(env, cfg):
     assert count(conn, "task") == 0 and bal(conn, "principal:demo") == 10000
 
 
-def test_inline_description_not_implemented_yet(env, cfg):
-    with pytest.raises(HepError) as e:
-        mk(env, cfg, template={"title": "x"})
-    assert code(e) == "bad_template"
+def test_inline_description_mandate_checked_first(env, cfg):
     put_mandate(env)
     with pytest.raises(HepError) as e:       # мандат всё равно первым
         mk(env, cfg, mandate_id="mnd_nope", template={"title": "x"})
     assert code(e) == "no_mandate"
 
 
-def test_draft_template_not_implemented(env, cfg):
+def test_draft_template_denied_without_allow_drafts(env, cfg):
     conn = env
     content = json.loads(json.dumps(templates.get_version(conn, "hep.dev/review_merge", "0.0.1")["content"]))
     content["id"] = "p.demo/chernovik"
@@ -233,11 +230,8 @@ def test_draft_template_not_implemented(env, cfg):
     with store.tx(conn):
         templates.insert_version(conn, content, status="draft", visibility="private", owner="demo",
                                  created_by=AGENT, assessed=templates.assess_verified(content), content_hash=h)
-    with pytest.raises(HepError) as e:
-        mk(conn, cfg, template="p.demo/chernovik@0.0.1")
-    assert code(e) == "not_implemented"
     put_mandate(conn, allow_drafts=False)
-    with pytest.raises(HepError) as e:       # мандат раньше «не реализовано»
+    with pytest.raises(HepError) as e:
         mk(conn, cfg, template="p.demo/chernovik@0.0.1")
     assert code(e) == "drafts_denied"
 
@@ -539,21 +533,12 @@ def test_review_double_accept_pays_once(env, cfg):
     assert bal(conn, "executor:tg1") == 18 and ledger(conn) == {"reserved": 0, "spent": 20}
 
 
-def test_review_redo_dispute_not_implemented_and_money_stays(env, cfg):
+def test_review_bad_decision_and_money_stays(env, cfg):
     conn = env
     tid = submitted_task(conn, cfg)
-    for decision in ("redo", "dispute"):
-        with pytest.raises(HepError) as e:
-            review_task(conn, task_id=tid, decision=decision, comment="почему", actor_id=AGENT,
-                        mandate_id=MND, cfg=cfg)
-        assert code(e) == "not_implemented"
     with pytest.raises(HepError) as e:
         review_task(conn, task_id=tid, decision="bogus", actor_id=AGENT, mandate_id=MND, cfg=cfg)
     assert code(e) == "bad_input"
-    with pytest.raises(HepError) as e:       # принципал — T24
-        review_task(conn, task_id=tid, decision="accept", actor="principal", actor_id="tg7",
-                    mandate_id=MND, cfg=cfg)
-    assert code(e) == "not_implemented"
     assert _task.load(conn, tid)["state"] == "submitted" and bal(conn, "executor:tg1") == 0
 
 

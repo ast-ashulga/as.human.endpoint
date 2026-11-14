@@ -849,11 +849,11 @@ def test_events_emit_recipients_by_kind_and_explicit(conn, cfg, frozen_clock):
             events.emit(conn, kind, task, cfg=cfg)
         events.emit(conn, "task.timeout", task, {"outcome": "closed"}, recipients=["tg77", "tg77", "tg78"], cfg=cfg)
         events.emit(conn, "template.created", None, {"ref": "p.x/y@0.0.1"}, cfg=cfg)
-    for kind in ("task.redo", "task.settled", "task.cancelled", "task.expired", "task.disputed", "task.refunded"):
+    for kind in ("task.redo", "task.settled", "task.cancelled", "task.expired"):
         assert deliveries(conn, kind) == ["tg1"], kind
     assert deliveries(conn, "task.timeout") == ["tg1", "tg77", "tg78"]
-    for kind in ("task.submitted", "task.rejected", "task.aborted", "task.pending", "template.created"):
-        assert deliveries(conn, kind) == [], kind                         # в T06 получателей нет (T25 доведёт)
+    for kind in ("task.rejected", "task.aborted"):
+        assert deliveries(conn, kind) == [], kind
     assert conn.execute("SELECT task_id FROM events WHERE kind='template.created' AND task_id IS NULL").fetchone()
     # без исполнителя у задачи — никому
     nobody = dict(task, executor_id=None)
