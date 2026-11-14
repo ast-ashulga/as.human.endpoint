@@ -4,12 +4,12 @@ title: После прогона — бот: полировка счётчика
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
 depends_on: [T52, T54, T38]
-files: [hep/bot/slot_ui/photo.py, hep/bot/slot_ui/location.py, hep/bot/dialog.py, hep/bot/notify.py, tests/test_slot_photo.py, tests/test_slot_location.py, tests/test_dialog.py, tests/test_notify.py]
+files: [hep/bot/slot_ui/photo.py, hep/bot/slot_ui/location.py, hep/bot/dialog.py, hep/bot/notify.py, tests/test_slot_photo.py, tests/test_slot_location.py, tests/test_dialog.py, tests/test_notify.py, tests/test_slot_checklist.py]
 verify: pytest -q
 ---
 

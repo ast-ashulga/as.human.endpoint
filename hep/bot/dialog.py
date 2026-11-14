@@ -10,8 +10,12 @@
 
 Доработка (R75): `prev` — прежний результат (`executor_view["previous_result"]`, `{}` вне доработки), берётся при
 старте диалога любым путём (`start`, `start_redo`, `resume`) и живёт в документе до сдачи. Слоту с прежним ответом
-движок кладёт в `task["previous"] = {value, text: "Было: …", keep: [кнопка kp:<task_id>:<idx>]}`; кнопка «↩️ Оставить
-как было» (`kp`, регистрирует этот модуль) записывает прежнее значение без проверки (её сделает core.submit).
+движок кладёт в `task["previous"] = {value, text: "Было: …", keep: [кнопка kp:<task_id>:<idx>:<pass>]}`; кнопка
+«↩️ Оставить как было» (`kp`, регистрирует этот модуль) записывает прежнее значение без проверки (её сделает
+core.submit). `pass` — номер прохода диалога (поле `pass` документа): новый при каждом старте диалога и при «Заново»,
+так что кнопка прежнего круга (до «Заново» или прошлой доработки) и старая 3-частная `kp:<task_id>:<idx>` — «Это уже
+неактуально». Номер — число секунд на момент начала прохода, но строго больше прежнего: документ мог быть очищен
+после сдачи, а кнопки доработки того же задания живут в чате.
 Необязательные хуки слот-модуля: `can_keep(state) -> bool` (кнопка ещё актуальна), `on_keep(ctx, slot, value)`.
 
 Авторизация (R17/R19): диалог принадлежит исполнителю, чей это документ; на каждый ввод и каждую кнопку задание
@@ -85,7 +89,7 @@ SLOT_UI: dict = _load_slot_ui()
 
 # --- документ диалога ------------------------------------------------------------------------------------------------
 
-_KEYS = ("task_id", "phase", "index", "answers", "scratch", "prev")
+_KEYS = ("task_id", "phase", "index", "answers", "scratch", "prev", "pass")
 
 
 def _get(conn, executor_id) -> dict | None:
@@ -97,6 +101,8 @@ def _get(conn, executor_id) -> dict | None:
     data.setdefault("index", 0)
     data.setdefault("answers", {})
     data.setdefault("scratch", {})
+    if not isinstance(data.get("pass"), int):                # документ до T55: проход 0 (3-частные kp неактуальны)
+        data["pass"] = 0
     return data                                      # `prev` — в _resolve: старый документ без него берёт его из вида
 
 
@@ -110,14 +116,23 @@ def _save(ctx, dlg: dict) -> None:
 
 
 def _forget(conn, executor_id) -> None:
-    """Диалог окончен: остаётся только `await` (если он был). Безопасно внутри внешней store.tx."""
+    """Диалог окончен: остаются `await` (если он был) и номер последнего прохода (`pass`, чтобы кнопки `kp`
+    прежнего круга не совпали с новым). Безопасно внутри внешней store.tx."""
     with store.tx(conn):
         cur = store.doc_get(conn, "dialog", executor_id) or {}
-        store.doc_put(conn, "dialog", executor_id, {"await": cur.get("await")})
+        doc = {"await": cur.get("await")}
+        if isinstance(cur.get("pass"), int):
+            doc["pass"] = cur["pass"]
+        store.doc_put(conn, "dialog", executor_id, doc)
 
 
 def _state_of(dlg: dict, name: str) -> dict:
     return dlg["scratch"].get(name) or {}
+
+
+def _next_pass(previous) -> int:
+    """Номер нового прохода: время в секундах, но строго больше прежнего (кнопки `kp` прежних кругов не совпадут)."""
+    return max(int(clock.now().timestamp()), (previous if isinstance(previous, int) else 0) + 1)
 
 
 def _keep_state(dlg: dict, name: str, state: dict) -> None:
@@ -236,7 +251,7 @@ def _with_progress(view: dict, idx: int, active: list[dict], dlg: dict | None = 
         if value is not None:
             task["previous"] = {"value": copy.deepcopy(value),
                                 "text": TEXT_WAS.format(summary=_short(active[idx], value)),
-                                "keep": [(KEEP_LABEL, f"kp:{view['task_id']}:{idx}")]}
+                                "keep": [(KEEP_LABEL, f"kp:{view['task_id']}:{idx}:{dlg.get('pass', 0)}")]}
     return task
 
 
@@ -311,7 +326,9 @@ def _begin(ctx, view: dict, header: str | None = None) -> None:
     task_id = view["task_id"]
     dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "prev": _previous_of(view)}
     with store.tx(ctx.conn):
-        wait = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("await")
+        old = store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}
+        dlg["pass"] = _next_pass(old.get("pass"))
+        wait = old.get("await")
         if (isinstance(wait, dict) and wait.get("kind") == "abort_other"
                 and (wait.get("payload") or {}).get("task_id") == task_id):
             wait = None
@@ -496,10 +513,12 @@ def on_skip(ctx) -> None:
 @callback("kp")
 @_guarded
 def on_keep(ctx) -> None:
-    """`kp:<task_id>:<idx>` — «↩️ Оставить как было» (R75): прежний ответ слота без новой проверки, дальше. Нет
-    прежнего ответа, слот уже начат заново (`can_keep`) или кнопка от другого шага — «Это уже неактуально»."""
+    """`kp:<task_id>:<idx>:<pass>` — «↩️ Оставить как было» (R75): прежний ответ слота без новой проверки, дальше. Нет
+    прежнего ответа, слот уже начат заново (`can_keep`), кнопка от другого шага или прежнего прохода (до «Заново» или
+    прошлой доработки; старые 3-частные — тоже) — «Это уже неактуально»."""
     dlg, view, slot = _slot_button(ctx)
-    if len(ctx.ev.data.split(":")) != 3:
+    parts = ctx.ev.data.split(":")
+    if len(parts) != 4 or parts[3] != str(dlg["pass"]):
         raise _Stop(TEXT_STALE)
     value = _prev_value(dlg, slot)
     ui = SLOT_UI.get(slot["type"])
@@ -520,7 +539,7 @@ def on_restart(ctx) -> None:
     dlg, view = _resolve(ctx, _parts(ctx, 2)[1])
     if dlg["phase"] != "summary":
         raise _Stop(TEXT_STALE)
-    dlg.update(answers={}, scratch={}, index=0, phase="slots")
+    dlg.update(answers={}, scratch={}, index=0, phase="slots", **{"pass": _next_pass(dlg["pass"])})
     _clear_buttons(ctx)
     _save(ctx, dlg)
     ctx.reply(TEXT_AGAIN)
