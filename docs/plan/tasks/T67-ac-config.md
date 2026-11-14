@@ -8,7 +8,7 @@ status: todo
 model: haiku
 advisor: false
 owner: ""
-depends_on: [T51, T50, T27, T48, T71]
+depends_on: [T51, T50, T27, T48, T71, T72]
 files: [tests/test_ac_config.py]
 verify: pytest -q tests/test_ac_config.py
 ---
