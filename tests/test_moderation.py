@@ -111,3 +111,21 @@ def test_stoplist_loads_and_ignores_comments(tmp_path):
 def test_find_violations_reports_text_index():
     hits = moderation.find_violations(["чисто", "найти наркотики"])
     assert hits == [{"category": "illegal", "match": "наркотики", "text_index": 1}]
+
+
+def test_no_match_inside_word():
+    # R64: правило не срабатывает внутри слова (граница слова в начале каждого правила)
+    for text in ("последи за кошкой", "вооружение", "перевзрывной"):
+        assert moderation.find_violations([text]) == [], text
+
+
+def test_word_start_still_matches():
+    expected = {
+        "следи за ним": "pii",
+        "оружие": "danger",
+        "найти закладку": "illegal",
+        "Взлом": "danger",
+    }
+    for text, category in expected.items():
+        cats = {h["category"] for h in moderation.find_violations([text])}
+        assert category in cats, text
