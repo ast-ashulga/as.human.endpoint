@@ -15,7 +15,9 @@ def _run(args) -> int:
         return 2
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    Bot(TelegramAdapter(cfg.tg_token), cfg).run_forever()
+    bot = Bot(TelegramAdapter(cfg.tg_token), cfg)
+    bot.startup()
+    bot.run_forever()
     return 0
 
 

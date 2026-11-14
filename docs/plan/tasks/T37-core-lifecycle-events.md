@@ -4,7 +4,7 @@ title: После прогона — ядро: адресный отказ за�
 wave: 2
 stage: 4
 lane: core
-status: in_progress
+status: done
 model: sonnet
 advisor: true
 owner: sonnet-impl

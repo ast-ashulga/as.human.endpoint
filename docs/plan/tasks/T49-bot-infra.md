@@ -4,12 +4,12 @@ title: После прогона — бот: правка сообщений, м
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
 depends_on: [T48, T35]
-files: [hep/bot/telegram.py, hep/bot/adapter.py, hep/bot/app.py, hep/bot/slot_ui/__init__.py, hep/cli/commands/bot.py, tests/test_adapter.py, tests/test_bot_app.py, tests/test_cli_skeleton.py]
+files: [hep/bot/__main__.py, hep/bot/telegram.py, hep/bot/adapter.py, hep/bot/app.py, hep/bot/slot_ui/__init__.py, hep/cli/commands/bot.py, tests/test_adapter.py, tests/test_bot_app.py, tests/test_cli_skeleton.py]
 verify: pytest -q tests/test_adapter.py tests/test_bot_app.py tests/test_cli_skeleton.py
 ---
 

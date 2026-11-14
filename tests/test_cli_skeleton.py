@@ -143,3 +143,27 @@ def test_no_dispatcher_commands():
         assert word not in low, f"в --help не должно быть команды диспетчера: {word}"
     for cmd in ("init", "bot", "human", "task", "tasks"):
         assert cmd in low
+
+
+def test_bot_command_prints_banner_without_token(tmp_path, monkeypatch, capsys):
+    """T49/R83: `hep.cli bot` печатает баннер в stdout (имя бота из getMe, база, «Готов, жду сообщений»), токена нет."""
+    from hep.bot import app
+    from hep.bot.adapter import FakeAdapter
+    from hep.cli.commands import bot as bot_cmd
+    from hep.config import Config
+
+    secret = "123456:SECRET-token-value"
+    cfg = Config(tg_token=secret, data_dir=tmp_path, dispatchers=("disp",))
+    fake = FakeAdapter()
+    fake.me = {"id": 5, "username": "banner_bot", "first_name": "B"}
+    monkeypatch.setattr(bot_cmd, "load_config", lambda: cfg)
+    monkeypatch.setattr("hep.bot.telegram.TelegramAdapter", lambda token: fake)
+    ran = []
+    monkeypatch.setattr(app.Bot, "run_forever", lambda self: ran.append(True))
+    assert bot_cmd._run(None) == 0
+    captured = capsys.readouterr()
+    assert ran == [True]
+    assert "@banner_bot" in captured.out and "Готов, жду сообщений" in captured.out
+    assert str(cfg.db_path) in captured.out
+    assert secret not in captured.out and secret not in captured.err
+    assert [c for c, _ in fake.commands] == ["tasks", "my", "wallet", "help"]
