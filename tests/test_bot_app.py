@@ -492,10 +492,10 @@ def test_card_registry_roundtrip_and_forget(bot, adapter, conn, dialog_calls):
     assert store.doc_get(conn, "cards", "tsk_1") is not None            # хранится в doc('cards', task_id)
     ctx.remember_card("tsk_1", "executor", "offer2", 11)                 # тот же (chat, message) — перезапись
     assert [c["kind"] for c in ctx.cards("tsk_1") if c["message_id"] == 11] == ["offer2"]
-    ctx.forget_cards("tsk_1", [11, 555])
+    ctx.forget_cards("tsk_1", [(7, 11), (7, 555)])
     assert [c["message_id"] for c in ctx.cards("tsk_1")] == [12]
     assert [c["message_id"] for c in ctx.cards("tsk_2")] == [13]
-    ctx.forget_cards("tsk_none", [1])                                    # нет документа — не ошибка
+    ctx.forget_cards("tsk_none", [(7, 1)])                                    # нет документа — не ошибка
     assert not conn.in_transaction
 
 
@@ -506,10 +506,22 @@ def test_card_registry_survives_bot_restart(adapter, cfg, conn):
     second = app.Bot(FakeAdapter(), cfg)                                 # новая база-соединение на том же файле
     try:
         assert second.cards("tsk_9") == [{"chat_id": 5, "message_id": 21, "role": "dispatcher", "kind": "draft"}]
-        second.forget_cards("tsk_9", [21])
+        second.forget_cards("tsk_9", [{"chat_id": 5, "message_id": 21}])
         assert second.cards("tsk_9") == []
     finally:
         second.conn.close()
+
+
+def test_forget_cards_matches_chat_and_message_id(bot):
+    """R79b: message_id у Telegram свой в каждом чате — убираем только пару (chat_id, message_id)."""
+    bot.remember_card("tsk_1", "executor", "offer", 5, chat_id=1)
+    bot.remember_card("tsk_1", "principal", "submitted", 5, chat_id=2)
+    bot.forget_cards("tsk_1", [(1, 5)])
+    assert bot.cards("tsk_1") == [{"chat_id": 2, "message_id": 5, "role": "principal", "kind": "submitted"}]
+    bot.forget_cards("tsk_1", [{"chat_id": 3, "message_id": 5}])            # чужой чат — ничего
+    assert len(bot.cards("tsk_1")) == 1
+    bot.forget_cards("tsk_1", [{"chat_id": 2, "message_id": 5, "role": "x"}])   # словарь карточки тоже годится
+    assert bot.cards("tsk_1") == []
 
 
 # --- T49: баннер, меню команд, getMe (R83) --------------------------------------------------------------------
@@ -627,6 +639,14 @@ def test_run_forever_network_error_is_one_line_warning(monkeypatch, caplog):
     ("Сфотографируйте вход. Кадр целиком.", "Сфотографируйте вход."),
     ("Всё работает! Проверьте.", "Всё работает!"),
     ("Без знака в конце", "Без знака в конце"),
+    ("Укажите 1.5 метра до входа", "Укажите 1.5 метра до входа"),
+    ("Укажите 1.5 метра до входа. Потом фото.", "Укажите 1.5 метра до входа."),
+    ("Версия v2.0 готова? Да.", "Версия v2.0 готова?"),
+    ("...", "..."),
+    ("?? что", "?? что"),
+    ("Я. Отправьте геопозицию кнопкой ниже, пожалуйста.", "Я. Отправьте геопозицию кнопкой ниже, по…"),
+    ("Да. Отправьте геопозицию.", "Да."),
+    ("Ок!", "Ок!"),
     ("  Многострочный\n  текст  без знака ", "Многострочный текст без знака"),
     ("Опишите, что вы увидели на витрине магазина. Подробно.", "Опишите, что вы увидели на витрине магаз…"),
     ("Очень длинная первая фраза без единого знака конца вообще", "Очень длинная первая фраза без единого з…"),
@@ -649,3 +669,16 @@ def test_slot_label_limit_is_40_chars_inclusive():
 def test_slot_label_empty_prompt_falls_back_to_name(slot):
     from hep.bot.slot_ui import slot_label
     assert slot_label(slot) == "photo_front"
+
+
+def test_python_m_hep_bot_calls_startup_before_run_forever(monkeypatch):
+    """R79b: `python -m hep.bot` печатает баннер так же, как `hep.cli bot`."""
+    from hep.bot import __main__ as entry
+    calls = []
+    monkeypatch.setattr(entry, "load_config", lambda: Config(tg_token="123:SECRET"))
+    monkeypatch.setattr(entry, "TelegramAdapter", lambda token: FakeAdapter())
+    monkeypatch.setattr(app.Bot, "__init__", lambda self, adapter, cfg, conn=None: None)
+    monkeypatch.setattr(app.Bot, "startup", lambda self, out=None: calls.append("startup"))
+    monkeypatch.setattr(app.Bot, "run_forever", lambda self: calls.append("run_forever"))
+    assert entry.main() == 0
+    assert calls == ["startup", "run_forever"]

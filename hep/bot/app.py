@@ -85,15 +85,24 @@ def cards_of(conn, task_id: str) -> list[dict]:
     return list((store.doc_get(conn, "cards", task_id) or {}).get("cards", []))
 
 
-def forget_cards(conn, task_id: str, message_ids) -> None:
-    """Убрать карточки задачи с этими message_id (по любому чату). Нет документа — ничего не делает."""
-    drop = set(message_ids)
+def _card_key(item) -> tuple[int, int]:
+    """(chat_id, message_id) из пары или из словаря с этими ключами (например, самой карточки)."""
+    if isinstance(item, dict):
+        return item["chat_id"], item["message_id"]
+    chat_id, message_id = item
+    return chat_id, message_id
+
+
+def forget_cards(conn, task_id: str, targets) -> None:
+    """Убрать карточки задачи по парам `(chat_id, message_id)` (или словарям с этими ключами): message_id у Telegram
+    свой в каждом чате, поэтому совпадение только по паре (R79b). Нет документа — ничего не делает."""
+    drop = {_card_key(t) for t in targets}
     with store.tx(conn):
         data = store.doc_get(conn, "cards", task_id)
         if data is None:
             return
         store.doc_put(conn, "cards", task_id,
-                      {"cards": [c for c in data.get("cards", []) if c["message_id"] not in drop]})
+                      {"cards": [c for c in data.get("cards", []) if (c["chat_id"], c["message_id"]) not in drop]})
 
 
 # --- реестры -----------------------------------------------------------------------------------
@@ -215,9 +224,9 @@ class Ctx:
         """R76: карточки задачи — список {chat_id, message_id, role, kind}."""
         return cards_of(self.conn, task_id)
 
-    def forget_cards(self, task_id: str, message_ids) -> None:
-        """R76: убрать карточки с этими message_id (например, после правки или если сообщение удалено)."""
-        forget_cards(self.conn, task_id, message_ids)
+    def forget_cards(self, task_id: str, targets) -> None:
+        """R76/R79b: убрать карточки по парам `(chat_id, message_id)` или словарям с этими ключами."""
+        forget_cards(self.conn, task_id, targets)
 
     def expect_text(self, kind: str, payload: dict) -> None:
         """Следующий InText этого чата уйдёт обработчику @awaiting(kind).
@@ -317,8 +326,8 @@ class Bot:
     def cards(self, task_id: str) -> list[dict]:
         return cards_of(self.conn, task_id)
 
-    def forget_cards(self, task_id: str, message_ids) -> None:
-        forget_cards(self.conn, task_id, message_ids)
+    def forget_cards(self, task_id: str, targets) -> None:
+        forget_cards(self.conn, task_id, targets)
 
     # --- старт (R83) ---
     def startup(self, out=None) -> None:
