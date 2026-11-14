@@ -189,8 +189,10 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             idem_key=f"pay:{task_id}",
         )
         pending = is_draft and not record["screened"] and not to_dispatcher           # шаг 9
+        offered_to = route_to          # агенту — ровно то, что он передал (R62a: tg<id> агент не видит)
         if is_draft and not record["screened"] and to_dispatcher:
-            # короткий путь мимо pending — только для этого человека: адрес закрепляется за его tg<id> (R62)
+            # короткий путь мимо pending — только для этого человека: внутренний адрес (take, получатели)
+            # закрепляется за его tg<id> (R62); terms.offered_to остаётся аргументом агента (R62a)
             route_to = pinned
         state = "pending" if pending else "offered"
         lenient = assessed.get("evidence") == "L1" and cfg.geo_lenient is True       # R25
@@ -205,7 +207,7 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             "input": input, "rendered": rendered,
             "terms": {
                 "risk": assessed.get("risk"), "evidence": "L0" if lenient else assessed.get("evidence"),
-                "skills": skills, "offered_to": route_to, "lenient": lenient,
+                "skills": skills, "offered_to": offered_to, "lenient": lenient,
                 "net_to_executor": price - haatpay.fee_for(price, cfg.fee_pct),
             },
             "history": [{"state": state, "at": clock.iso(now), "actor": agent_id,

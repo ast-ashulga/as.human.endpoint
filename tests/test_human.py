@@ -136,7 +136,7 @@ def test_inline_to_dispatcher_offered(env):
     r = call(env, reward=15, route_to="@disp", idempotency_key="k1")
     assert r["state"] == "offered"
     assert r["template"]["created"] is True and r["template"]["screened"] is False
-    assert r["terms"]["offered_to"] == "tg1" and r["terms"]["accept_by"] is not None   # закреплено за tg1 (R62)
+    assert r["terms"]["offered_to"] == "@disp" and r["terms"]["accept_by"] is not None
     ref = r["template"]["ref"]
     assert r["notices"][:2] == [DISP_NOTICE, f'{REF_HINT} "{ref}".']
     assert deliveries(conn, "task.offered") == ["tg1"]
@@ -572,9 +572,9 @@ def test_dispatcher_shortcut_pins_route_to_executor_id_r62(env):
     cfg, conn = env
     r = call(env, route_to="@disp", idempotency_key="k1")
     assert r["state"] == "offered" and DISP_NOTICE in r["notices"]
-    assert r["terms"]["offered_to"] == "tg1"
+    assert r["terms"]["offered_to"] == "@disp"                                     # как передал агент (R62a)
     task = load(conn, r["task_id"])
-    assert task["route_to"] == "tg1" and task["terms"]["offered_to"] == "tg1"
+    assert task["route_to"] == "tg1" and task["terms"]["offered_to"] == "@disp"
     assert views.executor_view(conn, r["task_id"])["draft_to_dispatcher"] is True
     executors.register_executor(conn, chat_id=1, username="disp_new", name="Диспетчер")   # диспетчер сменил ник
     executors.register_executor(conn, chat_id=9, username="disp", name="Самозванец")      # ник занял другой
@@ -615,3 +615,21 @@ def test_verified_template_to_dispatcher_keeps_route_as_given_r62(env):
     cfg, conn = env
     r = call(env, template=WALK, input=walk_input(), route_to="@disp", idempotency_key="k1")
     assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "@disp"
+
+
+def test_pinned_shortcut_leaks_no_tg_id_to_agent_r62a(env):
+    """R62a: закреплён только внутренний route_to; в ответах агенту (human, повтор, get_task, list_tasks)
+    нет ни одного `tg<цифры>`, `offered_to` — ровно аргумент агента."""
+    import json
+    import re
+    from hep.core import get_task, list_tasks
+    cfg, conn = env
+    r = call(env, route_to="@disp", idempotency_key="k1")
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "tg1"
+    replay = call(env, route_to="@disp", idempotency_key="k1")
+    assert replay["task_id"] == r["task_id"]
+    got = get_task(conn, agent_id=AGENT, task_id=r["task_id"], mandate_id=MND)
+    listed = list_tasks(conn, agent_id=AGENT, mandate_id=MND)
+    assert r["terms"]["offered_to"] == replay["terms"]["offered_to"] == "@disp"
+    text = json.dumps([r, replay, got, listed], ensure_ascii=False)
+    assert re.search(r"tg[0-9]+", text) is None, re.findall(r"tg[0-9]+", text)
