@@ -477,7 +477,8 @@ def finish_payout(conn, task: dict, *, decided_by: str, actor: str, cfg, note: s
     1) условный transition('settled') → 2) haatpay.create_payout(idem_key=f'payout:{task_id}') →
     3) mandate.settle(gross из ответа ХаатПэй) → decided_by, extra.payout {id, gross, fee, net} →
     событие task.settled {net, fee, decided_by}. Нет executor_id → bad_state."""
-def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None) -> dict
+def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None,
+                  recipients: list[str] | None = None) -> dict   # recipients — T23, R48: передаётся в emit как есть (None — по таблице)
     """Конечный переход с возвратом: to ∈ {expired, cancelled, rejected, refunded}. Откуда: expired/cancelled — из
     pending | offered | accepted; rejected — из pending; refunded — из disputed; иначе task_unavailable (деньги не двигаются).
     Порядок (R15), одна tx: 1) условный transition(to) → 2) haatpay.create_refund(idem_key=f'refund:{task_id}') →
