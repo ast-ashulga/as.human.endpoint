@@ -26,3 +26,5 @@
 - 2026-11-14  Выданы T23 opus-impl, T24 sonnet-impl (база 117a52b)
 - 2026-11-14  T25 BLOCKED: 3 теста этапа 1 закрепляли поведение до R35 → R40 (только доставленные предложения; T25 правит test_offers.py::test_stale_offer_after_cancel). Fix round 1. T32 impl done 6f849cb (624 passed) → ревью. Выдана T26 sonnet-impl.
 - 2026-11-14  T25 fix 1 fd0d3f4 (622 passed) → ревью. Выдана T40 sonnet-impl.
+- 2026-11-14  T32 ревью (sonnet): Approved, 0 Critical/Important; слит, done.
+- Отложенные мелочи T32: в промпт T50 — проверять `limit` (целое) и `status` (список строк) до вызова catalog, иначе `bad_input`; `get_template` отдаёт `describe` как есть (content вложен). В карточку следующей задачи, что тронет templates.py: тест semver 0.0.9/0.0.10, тест скрытой чужой приватной версии в каталоге, stats только после limit, offered_at при повторном предложении.
