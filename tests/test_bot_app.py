@@ -194,17 +194,47 @@ def test_expect_text_keeps_existing_dialog_fields(bot, adapter, conn):
     assert d["task_id"] == "tsk_9" and d["answers"] == {"a": 1} and d["await"] == {"kind": "k", "payload": {}}
 
 
-def test_awaiting_ignores_commands_and_non_text(bot, adapter, conn, dialog_calls):
+def test_awaiting_ignores_non_text_and_command_drops_it(bot, adapter, conn, dialog_calls):
     got = []
     app.awaiting("k")(lambda ctx, payload: got.append(ctx.ev.text))
     app.command("c")(lambda ctx: got.append("cmd"))
     app.command("ask")(lambda ctx: ctx.expect_text("k", {}))
     adapter.push_text(1, "/ask")
-    adapter.push_text(1, "/c")                          # команда: ожидание остаётся
     adapter.push_photo(1, "f1", b"x")                   # не текст: в диалог, ожидание остаётся
     adapter.push_text(1, "ответ")
     bot.step(0)
-    assert got == ["cmd", "ответ"] and len(dialog_calls) == 1
+    assert got == ["ответ"] and len(dialog_calls) == 1
+    adapter.push_text(1, "/ask")
+    adapter.push_text(1, "/c")                          # R57: любая команда сбрасывает ожидание
+    adapter.push_text(1, "просто текст")                # ожидания нет: в диалог
+    bot.step(0)
+    assert got == ["ответ", "cmd"] and len(dialog_calls) == 2
+    assert store.doc_get(conn, "dialog", "tg1")["await"] is None
+
+
+def test_drop_wait_matches_kind_and_task(bot, adapter, conn):
+    from hep.bot.adapter import InText
+    ctx = app.Ctx(conn, adapter, bot.cfg, {"id": "tg1"}, False, InText(1, text="x"))
+    assert app.drop_wait(ctx) is False                  # ожидания нет
+    ctx.expect_text("k", {"task_id": "tsk_1"})
+    assert app.drop_wait(ctx, "other") is False
+    assert app.drop_wait(ctx, "k", "tsk_2") is False
+    assert store.doc_get(conn, "dialog", "tg1")["await"]["kind"] == "k"
+    assert app.drop_wait(ctx, "k", "tsk_1") is True
+    assert store.doc_get(conn, "dialog", "tg1")["await"] is None
+    assert app.drop_wait(ctx) is False
+
+
+def test_wait_expired_uses_until(frozen_clock):
+    from datetime import timedelta
+    payload = {"until": app.wait_until()}
+    assert app.wait_expired(payload) is False
+    frozen_clock.advance(timedelta(minutes=9, seconds=59))
+    assert app.wait_expired(payload) is False
+    frozen_clock.advance(timedelta(seconds=1))
+    assert app.wait_expired(payload) is True
+    for broken in (None, {}, {"until": None}, {"until": "кривой"}, {"at": "2026-11-13T09:00:00+00:00"}):
+        assert app.wait_expired(broken) is True
 
 
 def test_awaiting_unknown_kind_is_cleared_and_reported(bot, adapter, conn, dialog_calls):

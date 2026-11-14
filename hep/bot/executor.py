@@ -16,10 +16,9 @@
 (`forbidden` для чужого). Чужое, закрытое и сданное задание → «Задание уже недоступно».
 """
 import logging
-from datetime import timedelta
 
 from hep import clock, core, haatpay, store
-from hep.bot import dialog
+from hep.bot import app, dialog
 from hep.bot.app import MAX_TEXT, awaiting, callback, command
 from hep.errors import HepError
 
@@ -52,9 +51,8 @@ TEXT_ABORT_WHICH = "От какого задания отказываетесь?
 TEXT_ABORT_WHY = "Почему отказываетесь?"
 TEXT_ABORT_OTHER = "Напишите причину одним сообщением"
 TEXT_ABORT_CANCEL = "✖️ Отмена"
-TEXT_ABORT_CANCELLED = "Отменено"
+TEXT_ABORT_CANCELLED = app.TEXT_CANCELLED
 TEXT_FINISH_CURRENT = "Сначала завершите текущее задание или откажитесь: /my"
-ABORT_WAIT_TTL = timedelta(minutes=10)       # R54: ожидание причины «Другое» не вечное
 ABORT_CANCEL = "x"
 TEXT_STALE = "Это уже неактуально"
 TEXT_NO_PENALTY = "Штрафа нет"
@@ -85,11 +83,14 @@ TEXT_HELP = (
 def offer_text(conn, task: dict, cfg, *, for_dispatcher: bool = False) -> str:
     """Текст предложения. `task` — `executor_view` (`core.available_tasks` / `core.take` / `core.executor_view`).
     Длина не больше лимита Telegram: при необходимости усекается brief (с «…»), срок и награда остаются.
-    Пометки (telegram-bot.md): «🧪 новый тип задания» — шаблон-черновик; «🧪 Взяв задание, вы одобряете черновик» —
-    то же для диспетчера (`for_dispatcher`); «🔁 продолжение задания …» — есть `parent_task`."""
+    Пометки (telegram-bot.md) — из самого вида (M1): «🧪 Взяв задание, вы одобряете черновик» — черновик, адресованный
+    диспетчеру (`draft_to_dispatcher`), и получатель — диспетчер (`for_dispatcher`); иначе «🧪 новый тип задания» —
+    шаблон-черновик (`is_draft`); «🔁 продолжение задания …» — есть `parent_task`."""
     head = [f"🧭 {task.get('title') or 'Задание'}"]
-    if _template_status(conn, task) == "draft":
-        head.append("🧪 Взяв задание, вы одобряете черновик" if for_dispatcher else "🧪 новый тип задания")
+    if for_dispatcher and task.get("draft_to_dispatcher"):
+        head.append("🧪 Взяв задание, вы одобряете черновик")
+    elif task.get("is_draft"):
+        head.append("🧪 новый тип задания")
     if task.get("parent_task"):
         head.append(f"🔁 продолжение задания {task['parent_task']}")
 
@@ -118,14 +119,6 @@ def offer_text(conn, task: dict, cfg, *, for_dispatcher: bool = False) -> str:
 def offer_buttons(task_id: str) -> list[list[tuple[str, str]]]:
     """«✅ Взять» / «🙈 Скрыть»; callback_data `take:<id>` / `hide:<id>` (≤ 64 байт)."""
     return [[("✅ Взять", f"take:{task_id}"), ("🙈 Скрыть", f"hide:{task_id}")]]
-
-
-def _template_status(conn, task: dict) -> str | None:
-    from hep import templates
-    ref = task.get("template_ref") or ""
-    template_id, _, version = ref.partition("@")
-    record = templates.get_version(conn, template_id, version) if template_id and version else None
-    return record["status"] if record else None
 
 
 # --- кнопки ---------------------------------------------------------------------------------------------------------
@@ -188,8 +181,8 @@ def on_hide(ctx) -> None:
 
 @command("start")
 def cmd_start(ctx) -> None:
-    """Приветствие и доступные задания (каждое — предложением с кнопками)."""
-    _drop_abort_wait(ctx)
+    """Приветствие и доступные задания (каждое — предложением с кнопками). Ожидание текста сбросил маршрутизатор
+    (любая команда, R57)."""
     ctx.reply(TEXT_WELCOME)
     offers = core.available_tasks(ctx.conn, ctx.executor["id"], ctx.cfg)
     if not offers:
@@ -203,22 +196,10 @@ def cmd_start(ctx) -> None:
 
 @command("help")
 def cmd_help(ctx) -> None:
-    _drop_abort_wait(ctx)
     ctx.reply(TEXT_HELP)
 
 
 # --- /tasks /my /wallet --------------------------------------------------------------------------------------------
-
-def _drop_abort_wait(ctx) -> None:
-    """Команда отменяет ожидание причины отказа («Другое»): иначе следующий обычный текст — ответ в диалоге —
-    ушёл бы агентом как причина и отказал от задания."""
-    with store.tx(ctx.conn):
-        dlg = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
-        wait = (dlg or {}).get("await")
-        if isinstance(wait, dict) and wait.get("kind") == "abort_other":
-            dlg["await"] = None
-            store.doc_put(ctx.conn, "dialog", ctx.executor["id"], dlg)
-
 
 def _fmt(ctx, iso: str | None) -> str:
     return clock.fmt_local(clock.parse_iso(iso), ctx.cfg.tz) if iso else "—"
@@ -233,7 +214,6 @@ def _mine(ctx, task_id: str, *, state: str = "accepted") -> dict | None:
 @command("tasks")
 def cmd_tasks(ctx) -> None:
     """Доступные задания: по сообщению-предложению на задание, не больше десяти."""
-    _drop_abort_wait(ctx)
     offers = core.available_tasks(ctx.conn, ctx.executor["id"], ctx.cfg)
     if not offers:
         ctx.reply(TEXT_TASKS_EMPTY)
@@ -247,7 +227,6 @@ def cmd_tasks(ctx) -> None:
 @command("my")
 def cmd_my(ctx) -> None:
     """Задания в работе («▶️ Продолжить», «Отказаться») и на проверке."""
-    _drop_abort_wait(ctx)
     tasks = core.my_tasks(ctx.conn, ctx.executor["id"])
     if not tasks:
         ctx.reply(TEXT_MY_EMPTY)
@@ -291,7 +270,6 @@ def _movement(ctx, row: dict) -> str:
 @command("wallet")
 def cmd_wallet(ctx) -> None:
     """Баланс хаатиков и пять последних движений."""
-    _drop_abort_wait(ctx)
     account = f"executor:{ctx.executor['id']}"
     lines = [TEXT_WALLET.format(balance=haatpay.balance(ctx.conn, account)), ""]
     rows = haatpay.history(ctx.conn, account, WALLET_ROWS)
@@ -317,7 +295,6 @@ def _ask_reason(ctx, task_id: str) -> None:
 @command("abort")
 def cmd_abort(ctx) -> None:
     """Отказ от задания в работе; несколько (доработка при занятом) — сначала выбрать кнопкой `abort:<id>`."""
-    _drop_abort_wait(ctx)
     mine = [t for t in core.my_tasks(ctx.conn, ctx.executor["id"]) if t["state"] == "accepted"]
     if not mine:
         ctx.reply(TEXT_ABORT_NONE)
@@ -345,10 +322,9 @@ def on_abort(ctx) -> None:
 def on_abort_reason(ctx) -> None:
     """`abr:<id>:<0..3>` — причина кнопкой. «Другое» ждёт следующий текст (`abort_other`)."""
     parts = _parts(ctx, 3)
-    if parts is not None and parts[2] == ABORT_CANCEL:
+    if parts is not None and parts[2] == ABORT_CANCEL:        # R57: снимает текущее ожидание любой роли
         _clear(ctx)
-        _drop_abort_wait(ctx)
-        ctx.reply(TEXT_ABORT_CANCELLED)
+        ctx.reply(TEXT_ABORT_CANCELLED if app.drop_wait(ctx) else app.TEXT_STALE_BUTTON)
         return
     if parts is None or not parts[2].isdecimal() or int(parts[2]) >= len(ABORT_REASONS):
         ctx.reply(TEXT_STALE)
@@ -361,34 +337,25 @@ def on_abort_reason(ctx) -> None:
             return
         _ask_other(ctx, task_id)
         return
-    _drop_abort_wait(ctx)
+    app.drop_wait(ctx, "abort_other")
     _abort(ctx, task_id, ABORT_REASONS[n])
 
 
 def _ask_other(ctx, task_id: str) -> None:
-    """Ждём причину текстом: до `until` (R54), с кнопкой «✖️ Отмена»."""
-    until = clock.iso(clock.now() + ABORT_WAIT_TTL)
-    ctx.expect_text("abort_other", {"task_id": task_id, "until": until})
+    """Ждём причину текстом: до `until` (R54, R57), с кнопкой «✖️ Отмена»."""
+    ctx.expect_text("abort_other", {"task_id": task_id, "until": app.wait_until()})
     ctx.reply(TEXT_ABORT_OTHER, [[(TEXT_ABORT_CANCEL, f"abr:{task_id}:{ABORT_CANCEL}")]])
-
-
-def _wait_expired(payload) -> bool:
-    until = (payload or {}).get("until")
-    try:
-        return clock.now() >= clock.parse_iso(until)
-    except (AttributeError, TypeError, ValueError):
-        return True                                   # нет срока или он кривой — ожидание считаем устаревшим
 
 
 @awaiting("abort_other")
 def on_abort_other(ctx, payload) -> None:
     task_id = (payload or {}).get("task_id")
     reason = (getattr(ctx.ev, "text", "") or "").strip()
+    if app.wait_expired(payload):                     # R54/R57: человек ушёл в диалог — это ответ на слот, не причина
+        dialog.on_input(ctx)
+        return
     if not isinstance(task_id, str) or not task_id:
         ctx.reply(TEXT_STALE)
-        return
-    if _wait_expired(payload):                        # R54: человек ушёл в диалог — это ответ на слот, не причина
-        dialog.on_input(ctx)
         return
     if not reason:
         _ask_other(ctx, task_id)

@@ -12,15 +12,21 @@
 
 Проверку роли в `@callback` и `@awaiting` обработчик делает сам (`ctx.is_dispatcher`, `is_principal`):
 маршрутизатор проверяет роль только у команд.
+
+Ожидания текста (R57) — единый механизм для всех ролей: одно `await` на человека, payload хранит
+`until = wait_until()` (10 минут, `wait_expired`); просроченное ожидание обработчик снимает и отдаёт текст в
+`dialog.on_input`. Любая команда (до проверки роли) и каждая «✖️ Отмена» сбрасывают ожидание через `drop_wait`;
+«Отменено» отвечают, только если ожидание действительно было снято, иначе «Кнопка устарела».
 """
 import logging
 import sqlite3
 import time
 import traceback
 from dataclasses import dataclass
+from datetime import timedelta
 from importlib import import_module
 
-from hep import core, store
+from hep import clock, core, store
 from hep.bot.adapter import ChatAdapter, Incoming, InButton, InText
 from hep.bot.telegram import TelegramError
 from hep.config import Config
@@ -45,6 +51,9 @@ TEXT_ERROR = "Что-то пошло не так, попробуйте ещё р
 TEXT_FORBIDDEN = "Команда недоступна"
 TEXT_UNKNOWN_COMMAND = "Не знаю такой команды. /help"
 TEXT_STALE_BUTTON = "Кнопка устарела"
+TEXT_CANCELLED = "Отменено"
+
+WAIT_TTL = timedelta(minutes=10)     # R54/R57: сколько живёт любое ожидание текста
 
 
 # --- реестры -----------------------------------------------------------------------------------
@@ -146,6 +155,36 @@ class Ctx:
             store.doc_put(self.conn, "dialog", self.executor["id"], data)
 
 
+def wait_until() -> str:
+    """Срок ожидания текста для payload (`until`): сейчас + 10 минут."""
+    return clock.iso(clock.now() + WAIT_TTL)
+
+
+def wait_expired(payload) -> bool:
+    """Ожидание просрочено: `clock.now() >= payload['until']`. Нет срока или он кривой — тоже просрочено."""
+    try:
+        return clock.now() >= clock.parse_iso(payload["until"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return True
+
+
+def drop_wait(ctx: Ctx, kind: str | None = None, task_id: str | None = None) -> bool:
+    """Снять текущее ожидание текста этого человека, если оно совпадает по виду (`kind`) и задаче (`task_id`,
+    из payload); None — любое. Возвращает, было ли ожидание снято."""
+    with store.tx(ctx.conn):
+        data = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
+        wait = data.get("await") if data else None
+        if not (isinstance(wait, dict) and wait.get("kind")):
+            return False
+        if kind is not None and wait["kind"] != kind:
+            return False
+        if task_id is not None and (wait.get("payload") or {}).get("task_id") != task_id:
+            return False
+        data["await"] = None
+        store.doc_put(ctx.conn, "dialog", ctx.executor["id"], data)
+    return True
+
+
 def _take_await(ctx: Ctx) -> dict | None:
     """Снять ожидание текста и вернуть его ({kind, payload}); None, если не ждали."""
     with store.tx(ctx.conn):
@@ -196,7 +235,7 @@ class Bot:
     # --- один шаг ---
     def step(self, poll_timeout: int = 25) -> None:
         """poll → для каждого входящего: register_executor; await → @awaiting; InButton → @callback;
-        '/cmd' → @command; иначе → dialog.on_input. Затем core.sweep, затем notify.deliver_pending.
+        '/cmd' → сброс ожидания и @command; иначе → dialog.on_input. Затем core.sweep, затем notify.deliver_pending.
         Исключение в обработчике логируется и не роняет цикл (человек получает «Что-то пошло не так»);
         исключения poll, sweep и deliver_pending поднимаются наружу (их ловит run_forever)."""
         from hep.bot import notify
@@ -261,6 +300,7 @@ class Bot:
             self._log_exception("не удалось ответить на кнопку")
 
     def _on_command(self, ctx: Ctx) -> None:
+        drop_wait(ctx)                       # R57: любая команда (даже чужая или неизвестная) сбрасывает ожидание
         entry = COMMANDS.get(_command_name(ctx.ev.text))
         if entry is None:
             ctx.reply(TEXT_UNKNOWN_COMMAND)

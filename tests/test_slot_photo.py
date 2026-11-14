@@ -176,6 +176,20 @@ def test_download_failure_is_reported(drv):
     assert "Не удалось скачать" in d.last["text"] and not d.state.get("photos")
 
 
+def test_write_failure_is_reported_like_download_failure(drv, monkeypatch):
+    """T48: OSError при записи файла (диск, права) — та же подсказка, фото не засчитано, исключение не летит."""
+    d = drv()
+
+    def broken(self, data):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(type(d.cfg.media_dir), "write_bytes", broken)
+    assert d.photo("f1", b"jpeg-1") == ("stay", None)
+    assert d.last["text"] == photo.TEXT_DOWNLOAD_FAILED and not d.state.get("photos")
+    monkeypatch.undo()
+    assert d.photo("f1", b"jpeg-1") == ("stay", None)                     # повтор после починки — засчитан
+    assert len(d.state["photos"]) == 1
+
+
 @pytest.mark.parametrize("ev", [InText(CHAT, text="привет"), InLocation(CHAT, lat=1, lon=2)])
 def test_wrong_input_hints(drv, ev):
     d = drv()

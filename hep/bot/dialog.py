@@ -5,7 +5,8 @@
     {task_id, phase: 'slots' | 'summary', index, answers, scratch, await}
 `index` — номер текущего слота среди активных (`slots.active_slots` по уже данным ответам); он же `slot_idx` в
 `callback_data`. `scratch[имя слота]` — то, что слот положил в `state`; пустое не хранится. Поле `await` принадлежит
-`Ctx.expect_text` (T10) — движок его только сохраняет (кроме `start`, который его сбрасывает).
+`Ctx.expect_text` (T10) — движок его только сохраняет, в том числе при старте и рестарте диалога (R57: ожидание
+другой роли не теряется); старт снимает лишь `abort_other` той же задачи.
 
 Авторизация (R17/R19): диалог принадлежит исполнителю, чей это документ; на каждый ввод и каждую кнопку задание
 перепроверяется через `core.my_tasks` (только свои, `accepted`) — чужому и закрытому заданию текст не показывается.
@@ -262,9 +263,16 @@ def _show(ctx, dlg: dict, view: dict) -> None:
 
 
 def _begin(ctx, view: dict, header: str | None = None) -> None:
-    dlg = {"task_id": view["task_id"], "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "await": None}
+    """Новый диалог по задаче. Чужое ожидание текста (`await`) сохраняется (R57); снимается только ожидание причины
+    отказа («Другое») от этой же задачи."""
+    task_id = view["task_id"]
+    dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}}
     with store.tx(ctx.conn):
-        store.doc_put(ctx.conn, "dialog", ctx.executor["id"], dlg)
+        wait = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("await")
+        if (isinstance(wait, dict) and wait.get("kind") == "abort_other"
+                and (wait.get("payload") or {}).get("task_id") == task_id):
+            wait = None
+        store.doc_put(ctx.conn, "dialog", ctx.executor["id"], {**dlg, "await": wait})
     ctx.reply(_intro(ctx, view, header))
     _show(ctx, dlg, view)
 
@@ -281,7 +289,8 @@ def _start(ctx, task_id, header: str | None) -> None:
 
 def start(ctx, task_id) -> None:
     """Начать диалог по взятой (accepted) задаче этого исполнителя: интро (задание целиком, срок) и первый слот.
-    Прежний прогресс сбрасывается. Чужая или недоступная задача — «Задание уже недоступно»."""
+    Прежний прогресс сбрасывается, ожидание текста другой роли — нет (R57). Чужая или недоступная задача —
+    «Задание уже недоступно»."""
     _start(ctx, task_id, None)
 
 

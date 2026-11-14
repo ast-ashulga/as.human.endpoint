@@ -557,6 +557,19 @@ def test_expect_text_doc_then_start_overwrites(dialog, adapter, env, cfg, tid):
     assert dlg(env)["task_id"] == tid and dlg(env)["await"] is None
 
 
+@pytest.mark.parametrize("kind", ["principal_comment", "reject_reason", "abort_other"])
+def test_start_keeps_foreign_wait(dialog, adapter, env, cfg, tid, kind):
+    """R57: старт и рестарт диалога (в т. ч. доработка из уведомления) не уничтожают ожидание текста другой роли;
+    `abort_other` другой задачи — тоже чужое."""
+    ctx = ctx_for(env, adapter, cfg)
+    wait = {"kind": kind, "payload": {"task_id": "tsk_other", "until": "2099-01-01T00:00:00+00:00"}}
+    ctx.expect_text(kind, wait["payload"])
+    dialog.start(ctx, tid)
+    assert dlg(env)["task_id"] == tid and dlg(env)["await"] == wait
+    dialog.start_redo(ctx, tid, "доработайте")
+    assert dlg(env)["await"] == wait
+
+
 # --- необязательный слот и неподдерживаемые типы -----------------------------------------------------------
 
 def add_optional_note(conn):
