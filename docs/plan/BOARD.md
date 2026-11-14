@@ -20,17 +20,17 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 —
 
-## 🟨 В работе (2)
+## 🟨 В работе (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T27 | [Финальная волна — ядро: адресат-диспетчер, hide, work_by, порядок проверок, история](tasks/T27-fix-core.md) | opus + advisor | T21, T22, T23, T24, T26 | opus-impl |
 | 🟨 | T48 | [Финальная волна — бот: единые ожидания текста, проверки состояния при доставке](tasks/T48-fix-bot.md) | opus + advisor | T43, T44, T45, T46, T40, T42 | opus-impl |
 
-## 🟪 На ревью (1)
+## 🟪 На ревью (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
+| 🟪 | T27 | [Финальная волна — ядро: адресат-диспетчер, hide, work_by, порядок проверок, история](tasks/T27-fix-core.md) | opus + advisor | T21, T22, T23, T24, T26 | opus-impl |
 | 🟪 | T29 | [Финальная волна — документы: расхождения с кодом, перенос решений R22–R61](tasks/T29-docs-wave2.md) | sonnet | T46 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
@@ -75,7 +75,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
 | ✅ | T25 | [События — получатели для всех видов](tasks/T25-events.md) | sonnet | T13 | sonnet-impl |
 | ✅ | T26 | [Представления — задача для агента, список, задание для исполнителя, фото](tasks/T26-views.md) | sonnet | T13, T20 | sonnet-impl |
-| 🟨 | T27 | [Финальная волна — ядро: адресат-диспетчер, hide, work_by, порядок проверок, история](tasks/T27-fix-core.md) | opus + advisor | T21, T22, T23, T24, T26 | opus-impl |
+| 🟪 | T27 | [Финальная волна — ядро: адресат-диспетчер, hide, work_by, порядок проверок, история](tasks/T27-fix-core.md) | opus + advisor | T21, T22, T23, T24, T26 | opus-impl |
 | 🟪 | T29 | [Финальная волна — документы: расхождения с кодом, перенос решений R22–R61](tasks/T29-docs-wave2.md) | sonnet | T46 | sonnet-impl |
 | ✅ | T30 | [Черновики — описание на месте → приватный черновик](tasks/T30-drafts.md) | sonnet + advisor | T04, T31 | sonnet-impl |
 | ✅ | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | haiku-impl |
@@ -364,7 +364,7 @@ flowchart LR
   style T24 fill:#c8f7c5
   style T25 fill:#c8f7c5
   style T26 fill:#c8f7c5
-  style T27 fill:#fff3b0
+  style T27 fill:#e6d4ff
   style T29 fill:#e6d4ff
   style T30 fill:#c8f7c5
   style T31 fill:#c8f7c5
