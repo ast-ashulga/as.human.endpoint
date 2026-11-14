@@ -32,6 +32,7 @@ def _load_for_actor(conn, task_id, actor, actor_id, mandate_id, cfg) -> dict:
     ленивых таймеров (R45, R46(c)): таймеры — после проверки, затем задача перечитывается."""
     if actor == "agent":
         m = mandate.load_owned(conn, mandate_id, actor_id, cfg=cfg)
+        _task.load_for_mandate(conn, task_id, m["id"])      # чужая/неизвестная — task_not_found до таймеров (R45)
         timers.apply_due(conn, task_id)
         return _task.load_for_mandate(conn, task_id, m["id"])
     task = _task.load(conn, task_id)

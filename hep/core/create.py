@@ -163,10 +163,12 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             raise HepError("risk_not_allowed", "Черновики выше R1 не допускаются", {"risk": assessed.get("risk")})
         skills = list(assessed.get("skills") or [])
         to_dispatcher = False
+        pinned = None
         notices: list[str] = []
         if route_to is not None:
-            # тот же признак, что у вида для бота (views._draft_to_dispatcher), R58
-            to_dispatcher = executors.route_is_dispatcher(conn, route_to, cfg)
+            # тот же признак, что у вида для бота (views._draft_to_dispatcher), R58; во что закрепить — R62
+            pinned = executors.dispatcher_route(conn, route_to, cfg)
+            to_dispatcher = pinned is not None
             target = executors.find_by_handle(conn, route_to)
             if target is None:
                 notices.append("Исполнитель не зарегистрирован: предложение придёт после /start.")
@@ -187,6 +189,9 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             idem_key=f"pay:{task_id}",
         )
         pending = is_draft and not record["screened"] and not to_dispatcher           # шаг 9
+        if is_draft and not record["screened"] and to_dispatcher:
+            # короткий путь мимо pending — только для этого человека: адрес закрепляется за его tg<id> (R62)
+            route_to = pinned
         state = "pending" if pending else "offered"
         lenient = assessed.get("evidence") == "L1" and cfg.geo_lenient is True       # R25
         task = {

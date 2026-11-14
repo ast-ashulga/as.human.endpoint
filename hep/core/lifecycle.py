@@ -32,6 +32,7 @@ def cancel_task(conn, *, agent_id, task_id, reason, mandate_id=None) -> dict:
         raise HepError("bad_input", "reason: нужна причина отмены")
     with store.tx(conn):
         m = mandate.load_owned(conn, mandate_id, agent_id)
+        _task.load_for_mandate(conn, task_id, m["id"])      # чужая/неизвестная — task_not_found до таймеров (R45)
         timers.apply_due(conn, task_id)
         task = _task.load_for_mandate(conn, task_id, m["id"])
         if task["state"] == "cancelled":

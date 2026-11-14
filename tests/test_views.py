@@ -320,3 +320,14 @@ def test_history_shows_dispatcher_actions_as_dispatcher_r61(db):
         {"state": "pending", "at": at, "actor": AGENT, "note": ""},
         {"state": "rejected", "at": at, "actor": "tg1", "note": "не годится"}])
     assert [h["actor"] for h in view(conn, rejected["id"])["history"]] == [AGENT, "диспетчер"]
+
+
+def test_draft_to_dispatcher_ambiguous_username_false_r62(db):
+    """R62: ник совпал у двух зарегистрированных — признак «адресовано диспетчеру» не ставится (как в create)."""
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=9, username="disp", name="Двойник")
+    draft = _draft(conn)
+    assert views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@disp")["id"])[
+        "draft_to_dispatcher"] is False
+    assert views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="tg1")["id"])[
+        "draft_to_dispatcher"] is True

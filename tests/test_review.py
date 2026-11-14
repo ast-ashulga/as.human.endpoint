@@ -600,3 +600,28 @@ def test_resolve_decided_by_dispatcher_and_agent_history_r61(env, winner, state)
     assert view["history"][-1]["actor"] == "диспетчер"
     alias = executors.get_executor(conn, "tg1")["alias"]
     assert "tg1" not in str(view["history"]) and alias not in str(view["history"])
+
+
+def test_agent_foreign_task_not_found_before_timers_r45(env, monkeypatch):
+    """R45: агент с чужим (другого мандата) или неизвестным task_id → task_not_found, таймеры не трогаются."""
+    from hep.core import timers
+    cfg, conn = env
+    with store.tx(conn):
+        m = store.doc_get(conn, "mandate", MND)
+        store.doc_put(conn, "mandate", "mnd_other", {**m, "id": "mnd_other"})
+    task = mk(conn, cfg)
+    clock.advance(clock.parse_iso(task["review_by"]) - clock.now())   # автоприёмка «должна»
+    calls = []
+    real = timers.apply_due
+    monkeypatch.setattr(timers, "apply_due", lambda conn, tid: calls.append(tid) or real(conn, tid))
+    for task_id in (task["id"], "tsk_nope"):
+        with pytest.raises(HepError) as e:
+            review_task(conn, task_id=task_id, decision="accept", actor="agent", actor_id=AGENT,
+                        mandate_id="mnd_other", cfg=cfg)
+        assert code(e) == "task_not_found"
+    assert calls == []
+    assert load(conn, task)["state"] == "submitted"
+    with pytest.raises(HepError) as e:                                # своя: таймер применён, задача перечитана
+        act(conn, cfg, task, "accept")
+    assert code(e) == "nothing_to_review" and e.value.details == {"state": "settled", "decided_by": "auto"}
+    assert calls == [task["id"]]

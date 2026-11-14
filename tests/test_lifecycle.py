@@ -599,3 +599,27 @@ def test_timeout_before_work_by_still_requeues_r60(env):
     with store.tx(conn):
         assert lifecycle.timeout(conn, _task.load(conn, tid)) == "requeued"
     assert load(conn, tid)["state"] == "offered"
+
+
+def test_cancel_foreign_task_not_found_before_timers_r45(env, monkeypatch):
+    """R45: чужая (другого мандата) или неизвестная задача → task_not_found раньше ленивых таймеров."""
+    from hep.core import timers
+    cfg, conn = env
+    with store.tx(conn):
+        m = store.doc_get(conn, "mandate", MND)
+        store.doc_put(conn, "mandate", "mnd_other", {**m, "id": "mnd_other"})
+    tid = mk(conn, cfg)["id"]                                         # задача мандата MND
+    clock.advance(timedelta(hours=25))                                # accept_by прошёл: таймер «должен»
+    calls = []
+    real = timers.apply_due
+    monkeypatch.setattr(timers, "apply_due", lambda conn, task_id: calls.append(task_id) or real(conn, task_id))
+    for task_id in (tid, "tsk_nope"):
+        with pytest.raises(HepError) as e:
+            cancel_task(conn, agent_id=AGENT, task_id=task_id, reason="чужая", mandate_id="mnd_other")
+        assert code(e) == "task_not_found"
+    assert calls == []
+    assert load(conn, tid)["state"] == "offered"
+    with pytest.raises(HepError) as e:                    # своя: таймер применён (expired), отменять поздно
+        cancel_task(conn, agent_id=AGENT, task_id=tid, reason="своя", mandate_id=MND)
+    assert code(e) == "too_late" and e.value.details == {"state": "expired"}
+    assert calls == [tid]

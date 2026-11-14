@@ -136,7 +136,7 @@ def test_inline_to_dispatcher_offered(env):
     r = call(env, reward=15, route_to="@disp", idempotency_key="k1")
     assert r["state"] == "offered"
     assert r["template"]["created"] is True and r["template"]["screened"] is False
-    assert r["terms"]["offered_to"] == "@disp" and r["terms"]["accept_by"] is not None
+    assert r["terms"]["offered_to"] == "tg1" and r["terms"]["accept_by"] is not None   # закреплено за tg1 (R62)
     ref = r["template"]["ref"]
     assert r["notices"][:2] == [DISP_NOTICE, f'{REF_HINT} "{ref}".']
     assert deliveries(conn, "task.offered") == ["tg1"]
@@ -561,3 +561,57 @@ def test_route_to_good_formats_pass_envelope(env):
     for i, route_to in enumerate(("@vasya_99", "tg7", "@Vasya_99")):
         r = call(env, template=WALK, input=walk_input(), route_to=route_to, idempotency_key=f"k{i}")
         assert r["state"] == "offered" and r["terms"]["offered_to"] == route_to
+
+
+# ------------------------------------------------------------------------------ R62
+
+def test_dispatcher_shortcut_pins_route_to_executor_id_r62(env):
+    """R62: черновик без pending по адресату-диспетчеру закрепляется за этим человеком: route_to и offered_to —
+    его `tg<id>`; другой исполнитель с тем же ником (сменили ник) взять задачу не может."""
+    from hep.core import take, views
+    cfg, conn = env
+    r = call(env, route_to="@disp", idempotency_key="k1")
+    assert r["state"] == "offered" and DISP_NOTICE in r["notices"]
+    assert r["terms"]["offered_to"] == "tg1"
+    task = load(conn, r["task_id"])
+    assert task["route_to"] == "tg1" and task["terms"]["offered_to"] == "tg1"
+    assert views.executor_view(conn, r["task_id"])["draft_to_dispatcher"] is True
+    executors.register_executor(conn, chat_id=1, username="disp_new", name="Диспетчер")   # диспетчер сменил ник
+    executors.register_executor(conn, chat_id=9, username="disp", name="Самозванец")      # ник занял другой
+    with pytest.raises(HepError) as e:
+        take(conn, executor_id="tg9", task_id=r["task_id"], cfg=cfg)
+    assert err(e) == "forbidden"
+    assert take(conn, executor_id="tg1", task_id=r["task_id"], cfg=cfg)["state"] == "accepted"
+
+
+def test_dispatcher_shortcut_ambiguous_username_goes_pending_r62(env):
+    """R62: ник совпал у двух зарегистрированных (один — диспетчер по id) → без короткого пути, pending."""
+    cfg, conn = env
+    by_id = dataclasses.replace(cfg, dispatchers=("tg1",))
+    executors.register_executor(conn, chat_id=9, username="Disp", name="Двойник")
+    r = call(env, route_to="@disp", idempotency_key="k1", cfg=by_id)
+    assert r["state"] == "pending" and DISP_NOTICE not in r["notices"]
+    assert load(conn, r["task_id"])["route_to"] == "@disp"
+    assert deliveries(conn, "task.pending") == ["tg1"]
+
+
+def test_dispatcher_shortcut_unregistered_keeps_username_r62(env):
+    """Незарегистрированный диспетчер по нику из настроек: закреплять не за кем — route_to остаётся ником."""
+    cfg, conn = env
+    cfg2 = dataclasses.replace(cfg, dispatchers=("disp", "boss"))
+    r = call(env, route_to="@boss", idempotency_key="k1", cfg=cfg2)
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "@boss"
+    assert r["terms"]["offered_to"] == "@boss"
+
+
+def test_dispatcher_by_id_route_unchanged_r62(env):
+    cfg, conn = env
+    r = call(env, route_to="tg1", idempotency_key="k1")
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "tg1"
+
+
+def test_verified_template_to_dispatcher_keeps_route_as_given_r62(env):
+    """Короткий путь (черновик без pending) не применялся — route_to как передан."""
+    cfg, conn = env
+    r = call(env, template=WALK, input=walk_input(), route_to="@disp", idempotency_key="k1")
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "@disp"
