@@ -4,7 +4,7 @@ title: Бот — UX диалога (подписи в сводке, номер 
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: done
 model: haiku
 advisor: false
 owner: haiku-impl
