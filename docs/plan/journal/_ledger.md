@@ -63,3 +63,5 @@
 - 2026-11-14  T50 слит (955 passed). T67 (волна 3) стала «готовой» — не выдаём до конца волны 2. T43 ревью (sonnet): Needs fixes — Important: ожидание «Другое» перехватывает ответ на слот → R54, fix round 1 (+ параллельный диалог через my:).
 - 2026-11-14  T21 impl done 43545ea (874 passed, advisor да) → ревью opus. Известное ограничение (принято): диспетчер по username + route_to='tg<id>' → черновик в pending (совпадает с views._draft_to_dispatcher); в финальное ревью.
 - 2026-11-14  T43 fix 1 ca5ca97 (R54) проверен оркестратором; слит, done. Отложено T43: /tasks у занятого исполнителя — подсказка «у вас задание в работе: /my».
+- 2026-11-14  T43 слит (986 passed). T22 impl done 6744a74 (859 passed, advisor да) → R55 (sweep логирует и продолжает), fix round 1. В финальную волну исправлений (lifecycle, T23): истечение work_by без сдачи идёт timeout → requeue → expire — исполнитель получает outcome 'requeued' и пишется мёртвый task.offered; должно быть сразу 'closed'/expire.
+- 2026-11-14  T45 impl done 63df279 (908 passed; R50, R54) → ревью.
