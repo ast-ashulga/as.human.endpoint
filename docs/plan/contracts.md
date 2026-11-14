@@ -506,6 +506,7 @@ def has_skills(executor: dict, skills: list[str], cfg) -> bool   # диспет�
 def set_skills(conn, executor_id, skills: list[str]) -> dict     # добавляет к имеющимся
 def list_executors(conn) -> list[dict]
 def busy_task(conn, executor_id) -> str | None           # id задачи в accepted
+def route_is_dispatcher(conn, route_to: str, cfg) -> bool   # R58: адресат route_to — диспетчер (по id чата или нику, даже незарегистрированный)
 ```
 
 ### `core/mandate.py` (T06; `get_mandate` — T20)
@@ -664,7 +665,7 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 
 ### Вид задачи для агента
 
-Ровно как `docs/agent-interface.md#задача-в-ответе` (строки 329–370). Плюс для ответа `human`: блоки `terms`, `notices`, а в `template` — `screened` и `created` (`agent-interface.md#ответ`, строки 169–188). Что убирать: `path` у фото, `executor_id`, `chat_id`, `username` исполнителя; `result` и `evidence` — только начиная с `submitted`.
+Ровно как `docs/agent-interface.md#задача-в-ответе` (строки 331–373). Плюс для ответа `human`: блоки `terms`, `notices`, а в `template` — `screened` и `created` (`agent-interface.md#ответ`, строки 171–190). Что убирать: `path` у фото, `executor_id`, `chat_id`, `username` исполнителя; `result` и `evidence` — только начиная с `submitted`.
 
 ## 9. Транспорт
 
@@ -766,7 +767,7 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 2. Текст после `until` не считается ответом: ожидание снимается, текст уходит в `dialog.on_input(ctx)` (чтобы не потерять ответ на слот) — в том числе в `principal.py`. Снятая роль диспетчера посреди ожидания: текст тоже идёт в `dialog.on_input`, а не «Действие недоступно».
 3. `dialog._begin` и любой старт или рестарт диалога (`start`, `start_redo`, `resume`) **сохраняют** чужое ожидание, как `_save`/`_forget`; сбрасывается только `abort_other` той же задачи, что стартует. Так доставленное уведомление `task.redo` не стирает комментарий принципала, начатый по другой кнопке.
 4. `app.drop_wait` — единственный способ снять ожидание. Его зовут все «✖️ Отмена» (principal/executor/dispatcher), `/start` и любая другая команда перед своей обработкой. «Отменено» отвечаем только если ожидание действительно снято, иначе «Кнопка устарела».
-5. `ctx.expect_text` из любого модуля заменяет ожидание целиком; поэтому «Отмена» под чужим запросом не оставляет живым чужое ожидание: она идёт через `drop_wait` с видом и задачей запроса.
+5. `ctx.expect_text` из любого модуля заменяет ожидание целиком (ожидание одно). «Отмена» под запросом, чьё ожидание уже заменено новым, ничего не снимает: `drop_wait` с видом и задачей старого запроса не совпадает с текущим ожиданием, бот отвечает «Кнопка устарела». Новое ожидание живёт до своей «Отмены», до `until`, до `/start` или любой другой команды.
 
 **Диалог.**
 - Сводка «Проверьте ответы» показывает `one_line(prompt, 40)` слота (имя слота — если `prompt` пуст); номер шага — «Шаг k. » без знаменателя (условные слоты не дают прыжков `[1/1]` → `[2/2]`). Префикс формирует только `slot_ui.header(task, idx)`; слот-модули зовут `header`, сами номер не пишут, их тесты текст префикса не проверяют (R38, R39).

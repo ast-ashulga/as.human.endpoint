@@ -251,9 +251,9 @@ rejected                  cancelled / expired       ├─ abort / timeout ─�
 | Срок | Как считается |
 | --- | --- |
 | `deadline_at` | `created_at + 48 ч`. Не продлевается ничем |
-| `work_by` | `deadline_at − review_within`: к этому моменту результат должен быть сдан, чтобы на проверку осталось время |
+| `work_by` | `deadline_at − review_within`: к этому моменту результат должен быть сдан, чтобы на проверку осталось время. Вышел без единой сдачи → сразу `expired` (см. «Отказ и просрочка исполнителя») |
 | `accept_by` | `min(момент предложения + accept_within, work_by)`. Истёк → `expired` |
-| `complete_by` | `min(момент взятия или запроса доработки + complete_within, work_by)`. Истёк → как `abort` |
+| `complete_by` | `min(момент взятия или запроса доработки + complete_within, work_by)`. Истёк → как `abort`; если он совпал с `work_by` и сдач не было — сразу `expired` |
 | `review_by` | `min(момент сдачи + review_within, deadline_at)`. Истёк → `settled` |
 | спор | Решается до `deadline_at`. Не решён → `settled` в пользу исполнителя: результат прошёл проверку слотов, а молчание и здесь — согласие |
 
