@@ -8,7 +8,7 @@ status: todo
 model: sonnet
 advisor: false
 owner: ""
-depends_on: [T21, T22, T40, T41, T46, T51, T26, T27, T48]
+depends_on: [T21, T22, T40, T41, T46, T51, T26, T27, T48, T71]
 files: [tests/test_ac_walk.py]
 verify: pytest -q tests/test_ac_walk.py
 ---
