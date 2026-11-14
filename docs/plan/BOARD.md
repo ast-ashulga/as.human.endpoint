@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** █████████████░░░░░░░ 32/51 (63%)
+**Всего:** █████████████░░░░░░░ 33/51 (65%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,14 +12,15 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) | `████████████████░░░░ 17/21 (81%)` |
+| Волна 2 — углубление (этапы 2–5) | `█████████████████░░░ 18/21 (86%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
-## 🟦 Готовы к старту (1)
+## 🟦 Готовы к старту (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
+| 🟦 | T66 | [Приёмочный тест №17 — MCP по stdio целиком](tasks/T66-ac-mcp.md) | sonnet | T50, T40, T21, T41 | — |
 | 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
 
 ## 🟨 В работе (1)
@@ -28,11 +29,10 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- | --- | --- | --- | --- |
 | 🟨 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
 
-## 🟪 На ревью (2)
+## 🟪 На ревью (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟪 | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | opus-impl |
 | 🟪 | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
@@ -71,7 +71,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
 | ✅ | T20 | [Мандат — полный порядок проверок, ledger, get_mandate](tasks/T20-mandate.md) | sonnet | T13 | sonnet-impl |
-| 🟪 | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | opus-impl |
+| ✅ | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | opus-impl |
 | 🟨 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
 | ✅ | T23 | [Жизненный цикл на стороне исполнителя — take, hide, abort, переназначение, отмена](tasks/T23-lifecycle.md) | opus + advisor | T13, T20 | opus-impl |
 | ✅ | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
@@ -103,7 +103,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ⬜ | T63 | [Приёмочные тесты №8, №9, №13 — идемпотентность, порядок проверок, сроки, мандат](tasks/T63-ac-core.md) | sonnet | T21, T22, T43, T46 | — |
 | ⬜ | T64 | [Приёмочные тесты №10–12 — отказ, приёмка, спор](tasks/T64-ac-review.md) | sonnet | T22, T43, T44, T45, T46 | — |
 | ⬜ | T65 | [Приёмочные тесты №15–16 — гонки, перезапуск, разбор апдейтов](tasks/T65-ac-races.md) | sonnet + advisor | G1, T43, T46, T40, T41 | — |
-| ⬜ | T66 | [Приёмочный тест №17 — MCP по stdio целиком](tasks/T66-ac-mcp.md) | sonnet | T50, T40, T21, T41 | — |
+| 🟦 | T66 | [Приёмочный тест №17 — MCP по stdio целиком](tasks/T66-ac-mcp.md) | sonnet | T50, T40, T21, T41 | — |
 | 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
 | ⬜ | T70 | [Документы — синхронизация с кодом, README «Запуск», examples/](tasks/T70-docs-sync.md) | haiku | T50, T51, T45, T46 | — |
 
@@ -323,7 +323,7 @@ flowchart LR
   style T13 fill:#c8f7c5
   style T14 fill:#c8f7c5
   style T20 fill:#c8f7c5
-  style T21 fill:#e6d4ff
+  style T21 fill:#c8f7c5
   style T22 fill:#fff3b0
   style T23 fill:#c8f7c5
   style T24 fill:#c8f7c5
@@ -349,7 +349,7 @@ flowchart LR
   style T63 fill:#eeeeee
   style T64 fill:#eeeeee
   style T65 fill:#eeeeee
-  style T66 fill:#eeeeee
+  style T66 fill:#cfe3ff
   style T67 fill:#cfe3ff
   style T70 fill:#eeeeee
   style T80 fill:#eeeeee
