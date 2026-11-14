@@ -17,7 +17,7 @@
 """
 import logging
 
-from hep import clock, core, haatpay, store
+from hep import clock, core, store
 from hep.bot import app, dialog
 from hep.bot.app import MAX_TEXT, awaiting, callback, command, wait_flow
 from hep.errors import HepError
@@ -38,14 +38,20 @@ TEXT_NO_TASKS = "Сейчас подходящих заданий нет — к�
 TEXT_MORE = "И ещё заданий: {n}. Остальные покажет /tasks"
 MAX_LIST = 5          # сколько предложений показывает /start
 MAX_TASKS = 10        # сколько предложений показывает /tasks
-WALLET_ROWS = 5       # сколько последних движений показывает /wallet
 MAX_REASON = 500      # длиннее причину отказа не храним (её видит агент)
 
 TEXT_TASKS_EMPTY = "Сейчас заданий нет. Пришлю, когда появятся"
 TEXT_TASKS_MORE = "И ещё заданий: {n}. Остальные появятся здесь, когда освободятся места в списке"
 TEXT_MY_EMPTY = "У вас нет заданий в работе. Посмотреть доступные: /tasks"
-TEXT_MY_ACCEPTED = "{title} — сдать до {until}"
-TEXT_MY_SUBMITTED = "{title} — на проверке до {until}"
+TEXT_ROUTED = "📌 Предложено лично вам"
+TEXT_WORK_ONE = "У вас в работе: „{title}“ — /my"
+TEXT_WORK_MANY = "У вас в работе {n} {noun} — /my"
+TEXT_MY_WORK = "в работе"
+TEXT_MY_STEP = "в работе, шаг {k}"
+TEXT_MY_REVIEW = "на проверке до {until}"
+TEXT_MY_DISPUTED = "спор — решит диспетчер"
+TEXT_MY_PAY = "💰 придёт {n} ħ"
+TEXT_MY_DUE = "Сдать до {until}"
 TEXT_ABORT_NONE = "Сейчас у вас нет задания в работе. /tasks"
 TEXT_ABORT_WHICH = "От какого задания отказываетесь?"
 TEXT_ABORT_WHY = "Почему отказываетесь?"
@@ -68,6 +74,7 @@ ABORT_OUTCOMES = {
     "requeued": "Задание вернулось в очередь",
 }
 TEXT_WALLET = "Баланс: {balance} ħ"
+TEXT_WALLET_PENDING = "Ожидается: {pending} ħ"
 TEXT_WALLET_ROWS = "Последние движения:"
 TEXT_WALLET_EMPTY = "Движений пока нет"
 TEXT_HELP = (
@@ -89,8 +96,11 @@ def offer_text(conn, task: dict, cfg, *, for_dispatcher: bool = False) -> str:
     Длина не больше лимита Telegram: при необходимости усекается brief (с «…»), срок и награда остаются.
     Пометки (telegram-bot.md) — из самого вида (M1): «🧪 Взяв задание, вы одобряете черновик» — черновик, адресованный
     диспетчеру (`draft_to_dispatcher`), и получатель — диспетчер (`for_dispatcher`); иначе «🧪 новый тип задания» —
-    шаблон-черновик (`is_draft`); «🔁 продолжение задания …» — есть `parent_task`."""
+    шаблон-черновик (`is_draft`); «🔁 продолжение задания …» — есть `parent_task`; «📌 Предложено лично вам» — `is_routed` (R78), сразу под
+    заголовком."""
     head = [f"🧭 {task.get('title') or 'Задание'}"]
+    if task.get("is_routed"):                    # R78: адресное предложение — сразу под заголовком
+        head.append(TEXT_ROUTED)
     if for_dispatcher and task.get("draft_to_dispatcher"):
         head.append("🧪 Взяв задание, вы одобряете черновик")
     elif task.get("is_draft"):
@@ -215,33 +225,84 @@ def _mine(ctx, task_id: str, *, state: str = "accepted") -> dict | None:
                  if t["task_id"] == task_id and t["state"] == state), None)
 
 
+def _in_work(ctx) -> list[dict]:
+    """Задания исполнителя в работе (`accepted`): на проверке они уже не «в работе»."""
+    return [t for t in core.my_tasks(ctx.conn, ctx.executor["id"]) if t["state"] == "accepted"]
+
+
+def _noun(n: int) -> str:
+    """«задание / задания / заданий» по числу."""
+    if n % 10 == 1 and n % 100 != 11:
+        return "задание"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "задания"
+    return "заданий"
+
+
+def _work_line(ctx) -> str | None:
+    """R78: «У вас в работе: „<название>“ — /my» (одно) / «У вас в работе N заданий — /my»; нет работы — None."""
+    work = _in_work(ctx)
+    if not work:
+        return None
+    if len(work) == 1:
+        return TEXT_WORK_ONE.format(title=work[0]["title"])
+    return TEXT_WORK_MANY.format(n=len(work), noun=_noun(len(work)))
+
+
 @command("tasks")
 def cmd_tasks(ctx) -> None:
-    """Доступные задания: по сообщению-предложению на задание, не больше десяти."""
+    """Доступные задания: по сообщению-предложению на задание, не больше десяти. В конце — строка про задание
+    в работе (R78), и при пустом списке тоже; к «И ещё заданий…» и к «нет заданий» она присоединяется."""
     offers = core.available_tasks(ctx.conn, ctx.executor["id"], ctx.cfg)
+    work = _work_line(ctx)
+    tail = None
     if not offers:
-        ctx.reply(TEXT_TASKS_EMPTY)
-        return
-    for view in offers[:MAX_TASKS]:
-        ctx.reply(offer_text(ctx.conn, view, ctx.cfg, for_dispatcher=ctx.is_dispatcher), offer_buttons(view["task_id"]))
-    if len(offers) > MAX_TASKS:
-        ctx.reply(TEXT_TASKS_MORE.format(n=len(offers) - MAX_TASKS))
+        tail = TEXT_TASKS_EMPTY
+    else:
+        for view in offers[:MAX_TASKS]:
+            ctx.reply(offer_text(ctx.conn, view, ctx.cfg, for_dispatcher=ctx.is_dispatcher),
+                      offer_buttons(view["task_id"]))
+        if len(offers) > MAX_TASKS:
+            tail = TEXT_TASKS_MORE.format(n=len(offers) - MAX_TASKS)
+    if tail and work:
+        ctx.reply(f"{tail}\n{work}")
+    elif tail or work:
+        ctx.reply(tail or work)
 
 
 @command("my")
 def cmd_my(ctx) -> None:
-    """Задания в работе («▶️ Продолжить», «Отказаться») и на проверке."""
+    """Задания в работе («▶️ Продолжить», «Отказаться») и на проверке (R78): название, состояние, «💰 придёт»,
+    срок."""
     tasks = core.my_tasks(ctx.conn, ctx.executor["id"])
     if not tasks:
         ctx.reply(TEXT_MY_EMPTY)
         return
+    dlg = store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}
     for view in tasks:
         tid = view["task_id"]
+        pay = view["net"] if view.get("net") is not None else view["reward"]
+        lines = [view["title"]]
+        buttons = None
         if view["state"] == "accepted":
-            ctx.reply(TEXT_MY_ACCEPTED.format(title=view["title"], until=_fmt(ctx, view.get("complete_by"))),
-                      [[("▶️ Продолжить", f"my:{tid}"), ("Отказаться", f"abort:{tid}")]])
+            lines.append(_work_state(dlg, tid))
+            lines.append(TEXT_MY_PAY.format(n=pay))
+            lines.append(TEXT_MY_DUE.format(until=_fmt(ctx, view.get("complete_by"))))
+            buttons = [[("▶️ Продолжить", f"my:{tid}"), ("Отказаться", f"abort:{tid}")]]
+        elif view["state"] == "disputed":
+            lines += [TEXT_MY_DISPUTED, TEXT_MY_PAY.format(n=pay)]
         else:
-            ctx.reply(TEXT_MY_SUBMITTED.format(title=view["title"], until=_fmt(ctx, view.get("review_by"))))
+            lines += [TEXT_MY_REVIEW.format(until=_fmt(ctx, view.get("review_by"))), TEXT_MY_PAY.format(n=pay)]
+        ctx.reply("\n".join(lines), buttons)
+
+
+def _work_state(dlg: dict, task_id: str) -> str:
+    """«в работе, шаг k» — `k = index + 1` из документа диалога, если он про эту задачу и идёт по слотам;
+    иначе просто «в работе»."""
+    index = dlg.get("index")
+    if dlg.get("task_id") == task_id and dlg.get("phase", "slots") == "slots" and isinstance(index, int):
+        return TEXT_MY_STEP.format(k=index + 1)
+    return TEXT_MY_WORK
 
 
 @callback("my")
@@ -267,19 +328,21 @@ def on_my(ctx) -> None:
 
 def _movement(ctx, row: dict) -> str:
     sign = "+" if row["amount"] > 0 else ""
-    when = _fmt(ctx, row.get("created_at"))
-    return f"{sign}{row['amount']} ħ — {row.get('memo') or 'движение'} ({when})"
+    what = f"за „{row['title']}“" if row.get("title") else (row.get("memo") or "движение")
+    return f"{sign}{row['amount']} ħ — {what} ({_fmt(ctx, row.get('at'))})"
 
 
 @command("wallet")
 def cmd_wallet(ctx) -> None:
-    """Баланс хаатиков и пять последних движений."""
-    account = f"executor:{ctx.executor['id']}"
-    lines = [TEXT_WALLET.format(balance=haatpay.balance(ctx.conn, account)), ""]
-    rows = haatpay.history(ctx.conn, account, WALLET_ROWS)
-    if rows:
+    """Баланс, «Ожидается» (по задачам в работе, R78) и последние движения — из `core.wallet_view`."""
+    wallet = core.wallet_view(ctx.conn, ctx.executor["id"])
+    lines = [TEXT_WALLET.format(balance=wallet["balance"])]
+    if wallet["pending"] > 0:
+        lines.append(TEXT_WALLET_PENDING.format(pending=wallet["pending"]))
+    lines.append("")
+    if wallet["movements"]:
         lines.append(TEXT_WALLET_ROWS)
-        lines += [_movement(ctx, row) for row in rows]
+        lines += [_movement(ctx, row) for row in wallet["movements"]]
     else:
         lines.append(TEXT_WALLET_EMPTY)
     ctx.reply("\n".join(lines))

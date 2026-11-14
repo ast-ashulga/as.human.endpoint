@@ -197,6 +197,27 @@ def test_offer_text_marks(env, cfg, executor_mod):
     assert "🔁 продолжение задания tsk_parent0001" in executor_mod.offer_text(env, view, cfg)
 
 
+def test_offer_routed_marker_under_title(env, cfg, executor_mod):
+    """R78: адресное предложение — «📌 Предложено лично вам» сразу под заголовком; без route_to пометки нет."""
+    plain = executor_mod.offer_text(env, core.executor_view(env, make(env, cfg)), cfg)
+    assert "📌" not in plain
+    tid = make(env, cfg, key="routed-marker", route_to="@user2")
+    view = core.executor_view(env, tid)
+    assert view["is_routed"] is True
+    lines = executor_mod.offer_text(env, view, cfg).splitlines()
+    assert lines[0].startswith("🧭 ") and lines[1] == "📌 Предложено лично вам"
+    view["parent_task"] = "tsk_parent0001"
+    view["is_draft"] = True
+    lines = executor_mod.offer_text(env, view, cfg).splitlines()
+    assert lines[1] == "📌 Предложено лично вам" and lines[2] == "🧪 новый тип задания"
+
+
+def test_routed_offer_sent_with_marker(env, bot, adapter, cfg):
+    make(env, cfg, route_to="@user2")
+    bot.step(0)
+    assert offer_message(adapter, 2)["text"].splitlines()[1] == "📌 Предложено лично вам"
+
+
 def test_offer_draft_marker_for_dispatcher_follows_view(env, bot, adapter, cfg):
     """M1 (T48): «вы одобряете черновик» — только на черновике, адресованном диспетчеру (`draft_to_dispatcher`);
     неадресованный черновик диспетчер видит как «новый тип задания», как все."""
