@@ -4,7 +4,7 @@ title: После прогона — документы: решения R68–R8
 wave: 2
 stage: 5
 lane: docs
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
