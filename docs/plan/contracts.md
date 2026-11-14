@@ -614,7 +614,7 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `template.created` | `{ref, agent_id}` | диспетчеры |
 | `pay.*` | объект ХаатПэй | никому |
 
-Реализация T06 даёт `task.redo|settled|cancelled|timeout|expired|disputed|refunded` только исполнителю задачи (если он есть), а `pending`, `submitted`, `rejected`, `aborted`, `template.created` — пустой список до T25. **Диспетчеров для `task.disputed`/`task.refunded` добавляет T25**; **T23, обнуляя `executor_id` до `task.timeout`, передаёт `recipients` явно** (иначе получатель пропадёт; R16). `emit` вне `store.tx` — `RuntimeError`; `cfg=None` читается из окружения только когда нужен (`task.offered`).
+Реализация T06 даёт `task.redo|settled|cancelled|timeout|expired|disputed|refunded` только исполнителю задачи (если он есть), а `pending`, `submitted`, `rejected`, `aborted`, `template.created` — пустой список до T25. **Диспетчеров для `task.disputed`/`task.refunded` добавляет T25**; **T23, обнуляя `executor_id` до `task.timeout`, передаёт `recipients` явно** (иначе получатель пропадёт; R16). `emit` вне `store.tx` — `RuntimeError`; `cfg=None` читается из окружения (`load_config()`, в том числе `.env`) только когда нужен: `task.offered`, `task.pending`, `template.created`, `task.disputed`, `task.refunded` (T25). `_task.finish_refund` передаёт `cfg=None`, поэтому тесты, которые проверяют получателей `task.refunded` после возврата, обязаны выставить окружение через `tests.helpers.hep_env` (R44).
 
 ### Вид задачи для агента
 

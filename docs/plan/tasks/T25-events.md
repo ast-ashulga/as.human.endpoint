@@ -4,7 +4,7 @@ title: События — получатели для всех видов
 wave: 2
 stage: 2
 lane: core
-status: review
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

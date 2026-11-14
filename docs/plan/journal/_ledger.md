@@ -29,3 +29,4 @@
 - 2026-11-14  T32 ревью (sonnet): Approved, 0 Critical/Important; слит, done.
 - Отложенные мелочи T32: в промпт T50 — проверять `limit` (целое) и `status` (список строк) до вызова catalog, иначе `bad_input`; `get_template` отдаёт `describe` как есть (content вложен). В карточку следующей задачи, что тронет templates.py: тест semver 0.0.9/0.0.10, тест скрытой чужой приватной версии в каталоге, stats только после limit, offered_at при повторном предложении.
 - 2026-11-14  T26 impl done 6c21e9d (657 passed), 3 оговорки → R41 (agent_id не в executor_view), R42 (лимит ядра 200, 100 в T50), R43 (extra.last_comment; сообщено T24) → ревью. Выдана T41 sonnet-impl.
+- 2026-11-14  T25 ревью (sonnet): Approved; слит, done (675 passed). R44 (hep_env для тестов возврата), contracts §8 о cfg=None обновлён; сообщено T23, T24.

@@ -57,3 +57,5 @@ R41 (T26, 2026-11-14). `executor_view` **не** содержит `agent_id`: и�
 R42 (T26, 2026-11-14). `core.list_tasks` принимает `limit` до 200 (консоль этапа 1 `hep/cli/commands/tasks.py` вызывает с 200, файл не принадлежит ни одной карточке волны 2), по умолчанию 20. Ограничение 1..100 для агента (R27) проверяет MCP-слой в T50 → `bad_input`. Касается: T26, T50.
 
 R43 (T26, 2026-11-14). Комментарий доработки (`review_task` с `decision='redo'`, агент или принципал) хранится в документе задачи как `extra.last_comment` (строка, перезаписывается при каждом redo); `executor_view.redo_comment` читает его оттуда. Касается: T24, T26, T43.
+
+R44 (ревью T25, 2026-11-14). `events.emit` с `cfg=None` читает настройки из окружения и `.env` для `offered`, `pending`, `template.created`, `disputed`, `refunded`; `_task.finish_refund` вызывает `emit` без `cfg`. Тесты, которые идут через возврат/спор и проверяют доставку `task.refunded`/`task.disputed` диспетчерам, обязаны вызывать `tests.helpers.hep_env(monkeypatch, cfg)` — иначе результат зависит от настоящего `.env` разработчика. Касается: T22, T23, T24, T33, T45, T46.
