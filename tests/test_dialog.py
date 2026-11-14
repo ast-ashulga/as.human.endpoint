@@ -910,3 +910,34 @@ def test_summary_label_is_first_sentence_r79(dialog, bot, adapter, env, cfg):
     summary = last(adapter)
     assert "• Вы на месте?: 📍" in summary and "Отправьте геопозицию" not in summary
     assert "• Сделайте от 3 до 10 фото места.: 3 фото" in summary
+
+
+# --- R86: диалог продолжается только по `accepted` ---------------------------------------------------------------
+
+def _as_disputed(monkeypatch, dialog, tid):
+    """T38 отдаёт из my_tasks и `disputed`: подменяем состояние задачи в выдаче."""
+    real = core.my_tasks
+
+    def fake(conn, executor_id):
+        return [dict(v, state="disputed") if v["task_id"] == tid else v for v in real(conn, executor_id)]
+    monkeypatch.setattr(dialog.core, "my_tasks", fake)
+
+
+@pytest.mark.parametrize("how", ["text", "button"])
+def test_disputed_task_dialog_does_not_continue_r86(dialog, bot, adapter, env, started, tid, monkeypatch, how):
+    _as_disputed(monkeypatch, dialog, tid)
+    if how == "text":
+        say(bot, adapter, "что-нибудь")
+    else:
+        press(bot, adapter, f"ch:{tid}:0:0")
+    assert last(adapter) == "Задание на рассмотрении у диспетчера"
+    assert "decision" not in (dlg(env).get("answers") or {})
+    assert dlg(env).get("task_id") is None                      # диалог закрыт, ожидание (если было) осталось
+
+
+def test_disputed_task_is_not_started_or_resumed_r86(dialog, adapter, env, cfg, tid, monkeypatch):
+    _as_disputed(monkeypatch, dialog, tid)
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    assert adapter.texts(CHAT) == ["Задание уже недоступно"]
+    dialog.resume(ctx_for(env, adapter, cfg))
+    assert dlg(env) is None or dlg(env).get("task_id") is None

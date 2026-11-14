@@ -47,6 +47,7 @@ TEXT_SUMMARY_HINT = "Нажмите „Сдать“ или „Заново“"
 TEXT_STALE = "Это уже неактуально"
 TEXT_UNAVAILABLE = "Задание уже недоступно"
 TEXT_ALREADY_SUBMITTED = "Задание уже сдано"
+TEXT_DISPUTED = "Задание на рассмотрении у диспетчера"
 TEXT_CANT_SKIP = "Этот вопрос нельзя пропустить"
 TEXT_AGAIN = "↩️ Начнём заново"
 TEXT_CONFIRM = "Нажимая „Сдать“, вы подтверждаете, что сделали это сами и ничего не нарушили"
@@ -179,9 +180,11 @@ def _resolve(ctx, task_id=None) -> tuple[dict, dict]:
     if task_id is not None and dlg["task_id"] != task_id:
         raise _Stop(TEXT_STALE)
     view = next((v for v in _my_tasks(ctx) if v["task_id"] == dlg["task_id"]), None)
-    if view is None or view["state"] == "submitted":
+    if view is None or view["state"] != "accepted":          # R86: продолжаем только `accepted`
         _forget(ctx.conn, ctx.executor["id"])
-        raise _Stop(TEXT_ALREADY_SUBMITTED if view else TEXT_UNAVAILABLE, forgot=True)
+        state = view["state"] if view else None
+        text = {"submitted": TEXT_ALREADY_SUBMITTED, "disputed": TEXT_DISPUTED}.get(state, TEXT_UNAVAILABLE)
+        raise _Stop(text, forgot=True)
     if not isinstance(dlg.get("prev"), dict):                 # диалог начат до T52: прежний результат — из вида
         dlg["prev"] = _previous_of(view)
     return dlg, view
