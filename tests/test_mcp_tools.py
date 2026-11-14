@@ -92,6 +92,18 @@ def test_ten_tools_listed(world):
     assert "следующем этапе" not in tools["get_task"].description
 
 
+def test_human_schema_closed_and_unknown_arg_rejected(world, ctx):
+    assert BY_NAME["human"].input_schema["additionalProperties"] is False
+    assert BY_NAME["human"].input_schema["properties"]["template"]["oneOf"] == [
+        {"type": "string"}, {"type": "object"}]
+    cfg, _ = world
+    with McpClient(cfg) as client:
+        listed = {t.name: t for t in client.list_tools()}
+        assert listed["human"].input_schema["additionalProperties"] is False
+        data, _, is_error = client.call("human", template=REF, bogus=1)
+    assert is_error and data["error"] == "bad_input"
+
+
 def test_no_dispatcher_tools():
     names = {t.name for t in TOOLS}
     for bad in ("approve", "verify", "block", "grant", "resolve", "deprecate", "topup"):

@@ -123,8 +123,8 @@ def test_server_instructions_verbatim(env, cfg):
 
 def test_no_dispatcher_tools():
     names = {t.name for t in TOOLS}
-    assert names == {"human", "get_task", "review_task", "cancel_task"}
-    for bad in ("approve", "verify", "deprecate", "block", "grant", "resolve", "topup"):
+    assert {"human", "get_task", "review_task", "cancel_task"} <= names
+    for bad in ("approve", "verify", "deprecate", "block", "grant", "resolve", "dispatch", "topup"):
         assert not any(bad in n for n in names)
 
 
