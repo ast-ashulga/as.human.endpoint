@@ -16,7 +16,9 @@
 Ожидания текста (R57) — единый механизм для всех ролей: одно `await` на человека, payload хранит
 `until = wait_until()` (10 минут, `wait_expired`); просроченное ожидание обработчик снимает и отдаёт текст в
 `dialog.on_input`. Любая команда (до проверки роли) и каждая «✖️ Отмена» сбрасывают ожидание через `drop_wait`;
-«Отменено» отвечают, только если ожидание действительно было снято, иначе «Кнопка устарела».
+«Отменено» отвечают, только если ожидание действительно было снято, иначе «Кнопка устарела». Каждый вид ожидания
+объявляет префиксы кнопок своего потока (`wait_buttons`, R63): кнопка с чужим префиксом сначала сбрасывает ожидание
+(молча, `ctx.dropped_wait = True`), потом обрабатывается как обычно.
 """
 import logging
 import sqlite3
@@ -46,6 +48,7 @@ COMMANDS: dict[str, tuple] = {}      # name → (handler, role)
 CALLBACKS: dict[str, object] = {}    # prefix → handler
 AWAITING: dict[str, object] = {}     # kind → handler
 RENDERERS: dict[str, object] = {}    # kind → handler
+WAIT_BUTTONS: dict[str, set] = {}    # вид ожидания → префиксы кнопок его потока (R63)
 
 TEXT_ERROR = "Что-то пошло не так, попробуйте ещё раз"
 TEXT_FORBIDDEN = "Команда недоступна"
@@ -97,6 +100,12 @@ def awaiting(kind: str):
     return deco
 
 
+def wait_buttons(kind: str, *prefixes: str) -> None:
+    """R63: кнопки с этими префиксами — поток ожидания `kind` и его не сбрасывают; любые другие — сбрасывают.
+    Повторная регистрация (повторный импорт модуля) просто дополняет набор."""
+    WAIT_BUTTONS.setdefault(kind, set()).update(prefixes)
+
+
 def renderer(kind: str):
     """notify: рендер события для получателя → список (text, buttons, photos)."""
     def deco(fn):
@@ -141,6 +150,7 @@ class Ctx:
     executor: dict
     is_dispatcher: bool
     ev: Incoming
+    dropped_wait: bool = False       # маршрутизатор сбросил ожидание до кнопки (R63): «Отмена» отвечает «Отменено»
 
     def reply(self, text, buttons=None) -> int:
         """Сообщение в чат события; текст длиннее лимита Telegram обрезается с «…». Возвращает message_id."""
@@ -282,10 +292,19 @@ class Bot:
                 return handler(ctx, wait.get("payload"))
         dialog.on_input(ctx)
 
+    def _drop_foreign_wait(self, ctx: Ctx, prefix: str) -> None:
+        """R63: ожидание есть, а кнопка не из его потока — снять ожидание до обработки кнопки (без ответа)."""
+        data = store.doc_get(ctx.conn, "dialog", ctx.executor["id"])
+        wait = data.get("await") if data else None
+        if isinstance(wait, dict) and wait.get("kind") and prefix not in WAIT_BUTTONS.get(wait["kind"], ()):
+            ctx.dropped_wait = drop_wait(ctx)
+
     def _on_button(self, ctx: Ctx) -> None:
         toast = None
         try:
-            handler = CALLBACKS.get(ctx.ev.data.split(":")[0])
+            prefix = ctx.ev.data.split(":")[0]
+            self._drop_foreign_wait(ctx, prefix)
+            handler = CALLBACKS.get(prefix)
             if handler is None:
                 toast = TEXT_STALE_BUTTON
             else:

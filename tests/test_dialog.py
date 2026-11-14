@@ -540,13 +540,16 @@ def test_summary_long_prompt_truncated(dialog, bot, adapter, env, cfg):
     assert long not in summary
 
 
-def test_await_preserved_by_engine_writes(bot, adapter, env, started, tid):
+def test_await_preserved_by_engine_writes(bot, adapter, env, started, tid, monkeypatch):
+    # R63: кнопка чужого потока сбрасывает ожидание в маршрутизаторе — берём вид, чей поток включает `ch:`,
+    # чтобы проверить именно записи движка
+    monkeypatch.setitem(app.WAIT_BUTTONS, "engine_test", {"ch"})
     d = dlg(env)
-    d["await"] = {"kind": "abort_other", "payload": {"task_id": tid}}
+    d["await"] = {"kind": "engine_test", "payload": {"task_id": tid}}
     with store.tx(env):
         store.doc_put(env, "dialog", EX, d)
     press(bot, adapter, f"ch:{tid}:0:0")
-    assert dlg(env)["await"] == {"kind": "abort_other", "payload": {"task_id": tid}}
+    assert dlg(env)["await"] == {"kind": "engine_test", "payload": {"task_id": tid}}
 
 
 def test_expect_text_doc_then_start_overwrites(dialog, adapter, env, cfg, tid):

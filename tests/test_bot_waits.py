@@ -19,9 +19,13 @@ AGENT = "agent"
 RES = {"note": "вывеска в порядке, буквы целы"}
 
 
-def inline(title="Опишите вывеску"):
-    return {"title": title, "brief": "Посмотрите на вывеску и опишите её состояние.",
-            "slots": [{"name": "note", "type": "text", "prompt": "Что видно на вывеске?", "min_len": 5}]}
+NOTE = {"name": "note", "type": "text", "prompt": "Что видно на вывеске?", "min_len": 5}
+KIND = {"name": "kind", "type": "choice", "prompt": "Какая вывеска?",
+        "options": [{"value": "light", "label": "Световая"}, {"value": "plain", "label": "Обычная"}]}
+
+
+def inline(title="Опишите вывеску", slots=None):
+    return {"title": title, "brief": "Посмотрите на вывеску и опишите её состояние.", "slots": slots or [NOTE]}
 
 
 @pytest.fixture
@@ -40,9 +44,9 @@ def h(env):
         yield harness
 
 
-def offered(cfg, conn, title="Опишите вывеску"):
+def offered(cfg, conn, title="Опишите вывеску", slots=None):
     """Задача по черновику, одобренному диспетчером (первая) — следующие сразу `offered`."""
-    tid = core.human(conn, agent_id=AGENT, template=inline(title), cfg=cfg)["task_id"]
+    tid = core.human(conn, agent_id=AGENT, template=inline(title, slots), cfg=cfg)["task_id"]
     with store.tx(conn):
         state = _task.load(conn, tid)["state"]
     if state == "pending":
@@ -252,5 +256,100 @@ def test_demoted_dispatcher_text_goes_to_dialog(env, h):
         demoted.send_text(OWNER, "ответ на слот после снятия роли")
         assert demoted.last_text(OWNER) != "Действие недоступно"
     assert state(conn, tid) == "pending"
+    assert doc(h)["task_id"] == mine and doc(h)["answers"] == {"note": "ответ на слот после снятия роли"}
+    assert not wait(h)
+
+
+# --- R63: кнопка чужого потока сбрасывает ожидание ------------------------------------------------------------------
+
+def owner_in_choice_dialog(h, cfg, conn):
+    """Владелец в диалоге своей задачи: сначала кнопки выбора, потом текстовый слот."""
+    tid = offered(cfg, conn, "Задача владельца с выбором", [KIND, NOTE])
+    core.take(conn, executor_id=f"tg{OWNER}", task_id=tid, cfg=cfg)
+    h.press(OWNER, f"my:{tid}")
+    assert doc(h)["task_id"] == tid and doc(h)["index"] == 0
+    return tid
+
+
+@pytest.fixture
+def review_calls(monkeypatch):
+    calls = []
+    real = core.review_task
+
+    def spy(*a, **kw):
+        calls.append(kw.get("decision"))
+        return real(*a, **kw)
+    monkeypatch.setattr(core, "review_task", spy)
+    return calls
+
+
+@pytest.mark.parametrize("kind", ["principal_comment", "abort_other", "reject_reason"])
+def test_slot_button_drops_foreign_wait_then_text_is_slot_answer(env, h, review_calls, kind):
+    cfg, conn = env
+    mine = owner_in_choice_dialog(h, cfg, conn)
+    tid = targets(cfg, conn, mine)[kind]
+    open_wait(h, kind, tid)
+    h.press_label(OWNER, "Световая")                         # кнопка слота в своём диалоге исполнителя
+    assert not wait(h)
+    h.send_text(OWNER, "Буквы целы, подсветка работает")
+    assert doc(h)["answers"] == {"kind": "light", "note": "Буквы целы, подсветка работает"}
+    assert state(conn, mine) == "accepted"
+    expected = {"principal_comment": "submitted", "abort_other": "accepted", "reject_reason": "pending"}[kind]
+    assert state(conn, tid) == expected and review_calls == []
+
+
+def test_offer_button_drops_reject_wait(env, h):
+    cfg, conn = env
+    offer = offered(cfg, conn, "Предложение владельцу")
+    tid = pending(cfg, conn)
+    open_wait(h, "reject_reason", tid)
+    h.press(OWNER, f"take:{offer}")                          # кнопка предложения — чужой поток
+    assert not wait(h)
+    h.send_text(OWNER, "ответ на слот взятой задачи")
+    assert state(conn, tid) == "pending"
+    assert doc(h)["task_id"] == offer and doc(h)["answers"] == {"note": "ответ на слот взятой задачи"}
+
+
+def test_foreign_cancel_button_still_says_cancelled(env, h):
+    """«Отмена» другой роли: ожидание снял маршрутизатор (R63), ответ всё равно «Отменено» (оно было)."""
+    cfg, conn = env
+    mine = owner_in_dialog(h, cfg, conn)
+    tid = pending(cfg, conn)
+    open_wait(h, "abort_other", mine)
+    h.press(OWNER, f"dp:{tid}:cx")
+    assert h.last_text(OWNER) == "Отменено" and not wait(h)
+
+
+@pytest.mark.parametrize("kind", ["principal_comment", "abort_other", "reject_reason"])
+def test_own_flow_buttons_keep_wait(env, h, kind):
+    cfg, conn = env
+    mine = owner_in_dialog(h, cfg, conn)
+    tid = targets(cfg, conn, mine)[kind]
+    open_wait(h, kind, tid)
+    before = wait(h)
+    if kind == "principal_comment":
+        other = submitted_by(cfg, conn, ALICE)
+        h.press(OWNER, f"pr:{other}:acc")                    # решение по другой сданной задаче
+        assert state(conn, other) == "settled"
+    elif kind == "abort_other":
+        h.press(OWNER, f"abort:{mine}")                      # снова «Отказаться» — тот же поток
+    else:
+        other = pending(cfg, conn, "Ещё один черновик")
+        h.press(OWNER, f"dp:{other}:ok")                     # одобрить другую карточку
+        assert state(conn, other) == "offered"
+    assert wait(h) == before
+
+
+def test_demoted_principal_text_goes_to_dialog(env, h, review_calls):
+    cfg, conn = env
+    mine = owner_in_dialog(h, cfg, conn)
+    a = submitted_by(cfg, conn, ALICE)
+    h.press(OWNER, f"pr:{a}:disp")
+    with store.tx(conn):                                     # владельца сняли с роли принципала мандата
+        mandate = store.doc_get(conn, "mandate", cfg.mandate)
+        mandate["principal"]["telegram"] = f"tg{ALICE}"
+        store.doc_put(conn, "mandate", cfg.mandate, mandate)
+    h.send_text(OWNER, "ответ на слот после снятия роли")
+    assert state(conn, a) == "submitted" and review_calls == []
     assert doc(h)["task_id"] == mine and doc(h)["answers"] == {"note": "ответ на слот после снятия роли"}
     assert not wait(h)

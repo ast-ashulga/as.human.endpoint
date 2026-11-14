@@ -24,7 +24,8 @@ import re
 
 from hep import clock, core
 from hep.bot import app, dialog
-from hep.bot.app import TEXT_FORBIDDEN, TEXT_STALE_BUTTON, awaiting, callback, command, command_args, renderer
+from hep.bot.app import (TEXT_FORBIDDEN, TEXT_STALE_BUTTON, awaiting, callback, command, command_args, renderer,
+                         wait_buttons)
 from hep.core import dispatch
 from hep.errors import HepError
 
@@ -55,6 +56,8 @@ USAGE = {
     "resolve": "Использование: /resolve <task_id> executor|caller [заметка…]",
 }
 WINNERS = {"executor": "исполнителя", "caller": "заказчика"}
+
+wait_buttons("reject_reason", "dp")              # R63: прочие кнопки сбрасывают ожидание причины отклонения
 
 
 # --- общее ------------------------------------------------------------------------------------------
@@ -192,7 +195,7 @@ def on_pending_button(ctx) -> None:
         _ask_reason(ctx, task_id)
     else:                                     # R57: «Отмена» снимает текущее ожидание любой роли, если оно есть
         _clear(ctx)
-        ctx.reply(TEXT_CANCELLED if app.drop_wait(ctx) else TEXT_STALE_BUTTON)
+        ctx.reply(TEXT_CANCELLED if app.drop_wait(ctx) or ctx.dropped_wait else TEXT_STALE_BUTTON)
 
 
 def _approve(ctx, task_id: str) -> None:

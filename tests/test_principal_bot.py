@@ -330,7 +330,8 @@ def test_non_principal_cannot_press_pr_buttons(env, bot, monkeypatch):
         for decision in ("redo", "dispute", "accept"):
             put_await(conn, f"tg{chat}", task["id"], decision)
             bot.send_text(chat, "Комментарий от постороннего")
-            assert bot.last_text(chat) == "Это действие вам недоступно"
+            assert bot.last_text(chat) == "Сейчас у вас нет задания. /tasks"     # R63: не принципал — обычный ввод
+            assert not await_of(conn, chat)
     assert calls == []
     after = state_of(conn, task["id"])
     assert after["state"] == "submitted" and after["decided_by"] is None and after["redo_count"] == 0
@@ -371,7 +372,7 @@ def test_username_looking_like_chat_id_is_not_principal(env, bot, monkeypatch):
         assert bot.last_text(9) == "Это действие вам недоступно"
     put_await(conn, "tg9", task["id"], "dispute")
     bot.send_text(9, "Спор", username="tg2")
-    assert bot.last_text(9) == "Это действие вам недоступно"
+    assert bot.last_text(9) == "Сейчас у вас нет задания. /tasks"               # R63: не принципал — обычный ввод
     bot.send_text(9, "/review", username="tg2")
     assert bot.last_text(9) == "Команда недоступна"
     assert calls == [] and state_of(conn, task["id"])["state"] == "submitted"

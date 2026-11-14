@@ -17,7 +17,7 @@ import logging
 
 from hep import clock, core, store
 from hep.bot import app, dialog
-from hep.bot.app import awaiting, callback, command, renderer
+from hep.bot.app import awaiting, callback, command, renderer, wait_buttons
 from hep.bot.slot_ui import one_line
 from hep.core import _task, events, views
 from hep.errors import HepError
@@ -39,6 +39,8 @@ TEXT_CANCELLED = app.TEXT_CANCELLED
 TEXT_RETRY = "Не получилось отправить решение, напишите комментарий ещё раз"
 
 ACTIONS = {"acc": "accept", "redo": "redo", "disp": "dispute", "cancel": "cancel"}
+
+wait_buttons("principal_comment", "pr")          # R63: прочие кнопки сбрасывают ожидание комментария
 
 
 # --- сообщение о сданном результате --------------------------------------------------------------------------------
@@ -212,9 +214,8 @@ def on_press(ctx) -> None:
     message_id = ctx.ev.message_id
     if decision == "cancel":                          # R57: снимает текущее ожидание любой роли, если оно есть
         _clear(ctx, message_id)
-        ctx.reply(TEXT_CANCELLED if app.drop_wait(ctx) else TEXT_STALE)
+        ctx.reply(TEXT_CANCELLED if app.drop_wait(ctx) or ctx.dropped_wait else TEXT_STALE)
         return
-    app.drop_wait(ctx, "principal_comment")           # новое нажатие pr: заменяет прежнее ожидание комментария
     if decision == "accept":
         _decide(ctx, task_id, "accept", None, message_id)
         return
@@ -229,14 +230,12 @@ def on_press(ctx) -> None:
 @awaiting("principal_comment")
 def on_comment(ctx, payload) -> None:
     """Комментарий для доработки или причина спора; ожидание уже снято маршрутизатором. После `until` текст не
-    комментарий (R54, R57): он уходит в диалог как обычный ввод (например, ответ на слот)."""
+    комментарий (R54, R57): он уходит в диалог как обычный ввод (например, ответ на слот). Так же — если человек уже
+    не принципал задачи (R63)."""
     payload = payload if isinstance(payload, dict) else {}
     task_id, decision, message_id = payload.get("task_id") or "", payload.get("decision"), payload.get("message_id")
     _task_row, refusal = _authorize(ctx, task_id)
-    if refusal:
-        ctx.reply(refusal)
-        return
-    if app.wait_expired(payload):
+    if refusal or app.wait_expired(payload):          # R63: снятый принципал — как снятый диспетчер, обычный ввод
         dialog.on_input(ctx)
         return
     if decision not in ("redo", "dispute"):

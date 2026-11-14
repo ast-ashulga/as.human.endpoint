@@ -19,7 +19,7 @@ import logging
 
 from hep import clock, core, haatpay, store
 from hep.bot import app, dialog
-from hep.bot.app import MAX_TEXT, awaiting, callback, command
+from hep.bot.app import MAX_TEXT, awaiting, callback, command, wait_buttons
 from hep.errors import HepError
 
 log = logging.getLogger("hep.bot")
@@ -58,6 +58,8 @@ TEXT_STALE = "Это уже неактуально"
 TEXT_NO_PENALTY = "Штрафа нет"
 ABORT_REASONS = ("Не успеваю", "Не могу попасть на место", "Задание непонятно", "Другое")
 ABORT_OTHER = len(ABORT_REASONS) - 1
+wait_buttons("abort_other", "abr", "abort")      # R63: прочие кнопки сбрасывают ожидание причины отказа
+
 ABORT_OUTCOMES = {
     "returned": "Задание вернулось заказчику с вашим прежним результатом",
     "closed": "Задание закрыто",
@@ -324,7 +326,7 @@ def on_abort_reason(ctx) -> None:
     parts = _parts(ctx, 3)
     if parts is not None and parts[2] == ABORT_CANCEL:        # R57: снимает текущее ожидание любой роли
         _clear(ctx)
-        ctx.reply(TEXT_ABORT_CANCELLED if app.drop_wait(ctx) else app.TEXT_STALE_BUTTON)
+        ctx.reply(TEXT_ABORT_CANCELLED if app.drop_wait(ctx) or ctx.dropped_wait else app.TEXT_STALE_BUTTON)
         return
     if parts is None or not parts[2].isdecimal() or int(parts[2]) >= len(ABORT_REASONS):
         ctx.reply(TEXT_STALE)
