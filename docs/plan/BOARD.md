@@ -24,15 +24,15 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟦 | T66 | [Приёмочный тест №17 — MCP по stdio целиком](tasks/T66-ac-mcp.md) | sonnet | T50, T40, T21, T41 | — |
 | 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
 
-## 🟨 В работе (1)
+## 🟨 В работе (0)
+
+—
+
+## 🟪 На ревью (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | sonnet-impl |
-
-## 🟪 На ревью (0)
-
-—
+| 🟪 | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
 
@@ -86,7 +86,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T43 | [Бот — команды исполнителя /tasks /my /wallet /abort с причиной](tasks/T43-executor-commands.md) | sonnet | T12, T23, T26 | sonnet-impl |
 | ✅ | T44 | [Бот — приёмка принципалом (task.submitted, кнопки, /review)](tasks/T44-principal-bot.md) | sonnet | T12, T24, T25, T26 | sonnet-impl |
 | ✅ | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | sonnet-impl |
-| 🟨 | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | sonnet-impl |
+| 🟪 | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | sonnet-impl |
 | ✅ | T47 | [Бот — UX диалога (подписи в сводке, номер шага без знаменателя)](tasks/T47-dialog-ux.md) | haiku | T11, T13 | haiku-impl |
 | ✅ | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
 | ✅ | T51 | [Консоль — seed-walks, просмотр, review, cancel, wallet, mandate, audit](tasks/T51-cli-full.md) | haiku | T07, T20, T26, T32 | haiku-impl |
@@ -338,7 +338,7 @@ flowchart LR
   style T43 fill:#c8f7c5
   style T44 fill:#c8f7c5
   style T45 fill:#c8f7c5
-  style T46 fill:#fff3b0
+  style T46 fill:#e6d4ff
   style T47 fill:#c8f7c5
   style T50 fill:#c8f7c5
   style T51 fill:#c8f7c5
