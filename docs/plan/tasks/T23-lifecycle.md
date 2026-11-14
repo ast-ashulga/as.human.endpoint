@@ -4,10 +4,10 @@ title: Жизненный цикл на стороне исполнителя �
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: opus-impl
 depends_on: [T13, T20]
 files: [hep/core/lifecycle.py, tests/test_lifecycle.py]
 verify: pytest -q tests/test_lifecycle.py
