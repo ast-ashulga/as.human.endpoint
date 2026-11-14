@@ -374,3 +374,39 @@ def test_parse_template_single_encoding_still_ok():
 
 def test_human_double_encoded_template_over_run_tool(ctx):
     err(ctx, "human", "bad_input", template='"{\\"title\\": \\"x\\"}"', idempotency_key="k")
+
+
+# ---------------------------------------------------------------- типы аргументов, путь фото
+
+@pytest.mark.parametrize("bad", [{}, ["a"], 5, True])
+@pytest.mark.parametrize("name,base", [
+    ("cancel_task", {"reason": "r"}),
+    ("review_task", {"decision": "accept"}),
+    ("get_task", {}),
+])
+def test_task_args_types_are_bad_input(world, ctx, name, base, bad):
+    _, conn = world
+    t = make_task(conn, template_ref=REF, state="offered")
+    err(ctx, name, "bad_input", **{**base, "task_id": bad})
+    for key in ("reason", "decision", "comment", "mandate_id"):
+        if key in base or key in ("comment", "mandate_id"):
+            if name == "get_task" and key != "mandate_id":
+                continue
+            if name == "cancel_task" and key == "comment":
+                continue
+            err(ctx, name, "bad_input", **{"task_id": t["id"], **base, key: bad})
+
+
+def test_include_photos_ignores_paths_outside_media_dir(world, ctx, tmp_path_factory):
+    cfg, conn = world
+    outside = tmp_path_factory.mktemp("outside") / "secret.jpg"
+    outside.write_bytes(JPEG + b"secret")
+    t = photo_task(conn, cfg, count=1)
+    with store.tx(conn):
+        row = conn.execute("SELECT result FROM task WHERE id = ?", (t["id"],)).fetchone()
+        result = json.loads(row["result"])
+        result["screenshots"].append({"sha256": "x" * 64, "path": str(outside)})
+        conn.execute("UPDATE task SET result = ? WHERE id = ?", (json.dumps(result), t["id"]))
+    _, images, is_error = tool(ctx, "get_task", task_id=t["id"], include_photos=True)
+    assert not is_error and len(images) == 1
+    assert base64.b64decode(images[0].data) == JPEG + bytes([0])

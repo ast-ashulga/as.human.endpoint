@@ -30,11 +30,16 @@ def _marker(conn, task_id: str) -> tuple:
     return (row["state"], row["updated_at"]) if row else (None, None)
 
 
-def _photos(conn, task_id: str) -> list[tuple[bytes, str]]:
+def _photos(conn, task_id: str, media_dir: Path) -> list[tuple[bytes, str]]:
     images = []
+    root = Path(media_dir).resolve()
     for path in core.task_photos(conn, task_id):
         try:
-            images.append((Path(path).read_bytes(), PHOTO_MIME))
+            resolved = Path(path).resolve()
+            if not resolved.is_relative_to(root):      # путь из базы вне каталога медиа не читаем
+                log.warning("фото %s вне %s: пропущено", path, root)
+                continue
+            images.append((resolved.read_bytes(), PHOTO_MIME))
         except OSError as e:                 # файл удалён/недоступен: остальные фото всё равно отдаём
             log.warning("фото %s не прочитано: %s", path, e)
     return images
@@ -50,11 +55,16 @@ def _get_task(conn, args: dict, ctx: ToolCtx) -> ToolResult:
     def view() -> dict:              # core.get_task сам открывает и закрывает короткую транзакцию
         return core.get_task(conn, agent_id=ctx.agent_id, task_id=task_id, mandate_id=mandate_id)
 
+    # маркер ДО первого просмотра: изменение между просмотром и чтением маркера не потеряется
+    # (если ленивые таймеры первого просмотра сами сменили задачу — это тоже изменение)
+    started = _marker(conn, task_id) if wait > 0 else None
     current = view()                 # владение и мандат проверены до любого ожидания (R45)
     if wait > 0 and current["state"] not in _task.TERMINAL:
-        started = _marker(conn, task_id)
+        if _marker(conn, task_id) != started:
+            current = view()         # изменилось между маркером и просмотром: ответ свежим видом, без ожидания
+            wait = 0
         deadline = time.monotonic() + wait
-        while True:                  # между опросами транзакция не держится
+        while wait > 0:                  # между опросами транзакция не держится
             left = deadline - time.monotonic()
             if left <= 0:
                 break
@@ -62,7 +72,7 @@ def _get_task(conn, args: dict, ctx: ToolCtx) -> ToolResult:
             current = view()         # заодно применяет ленивые таймеры
             if current["state"] in _task.TERMINAL or _marker(conn, task_id) != started:
                 break
-    images = _photos(conn, task_id) if include_photos and "result" in current else []
+    images = _photos(conn, task_id, ctx.cfg.media_dir) if include_photos and "result" in current else []
     return ok(current, images)
 
 
@@ -76,15 +86,15 @@ def _list_tasks(conn, args: dict, ctx: ToolCtx) -> ToolResult:
 
 def _review_task(conn, args: dict, ctx: ToolCtx) -> ToolResult:
     check_args(args, {"task_id", "decision", "comment", "mandate_id"}, required=("task_id", "decision"))
-    return ok(core.review_task(conn, task_id=args["task_id"], decision=args["decision"],
-                               comment=args.get("comment"), actor="agent", actor_id=ctx.agent_id,
-                               mandate_id=args.get("mandate_id"), cfg=ctx.cfg))
+    return ok(core.review_task(conn, task_id=str_arg(args, "task_id"), decision=str_arg(args, "decision"),
+                               comment=str_arg(args, "comment"), actor="agent", actor_id=ctx.agent_id,
+                               mandate_id=str_arg(args, "mandate_id"), cfg=ctx.cfg))
 
 
 def _cancel_task(conn, args: dict, ctx: ToolCtx) -> ToolResult:
     check_args(args, {"task_id", "reason", "mandate_id"}, required=("task_id", "reason"))
-    return ok(core.cancel_task(conn, agent_id=ctx.agent_id, task_id=args["task_id"], reason=args["reason"],
-                               mandate_id=args.get("mandate_id")))
+    return ok(core.cancel_task(conn, agent_id=ctx.agent_id, task_id=str_arg(args, "task_id"),
+                               reason=str_arg(args, "reason"), mandate_id=str_arg(args, "mandate_id")))
 
 
 TOOLS: list[Tool] = [
