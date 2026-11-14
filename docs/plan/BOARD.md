@@ -6,10 +6,6 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
-## ⚠️ Ошибки плана
-
-- T42 и T47 могут идти параллельно, но делят файлы: ['hep/bot/dialog.py']
-
 ## По волнам
 
 | Волна | Прогресс |
@@ -35,7 +31,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟨 | T23 | [Жизненный цикл на стороне исполнителя — take, hide, abort, переназначение, отмена](tasks/T23-lifecycle.md) | opus + advisor | T13, T20 | opus-impl |
 | 🟨 | T30 | [Черновики — описание на месте → приватный черновик](tasks/T30-drafts.md) | sonnet + advisor | T04, T31 | sonnet-impl |
 | 🟨 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
-| 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13 | haiku-impl |
+| 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
 
 ## 🟪 На ревью (1)
 
@@ -91,7 +87,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟨 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | 🟪 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
-| 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13 | haiku-impl |
+| 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
 | ⬜ | T43 | [Бот — команды исполнителя /tasks /my /wallet /abort с причиной](tasks/T43-executor-commands.md) | sonnet | T12, T23, T26 | — |
 | 🟦 | T44 | [Бот — приёмка принципалом (task.submitted, кнопки, /review)](tasks/T44-principal-bot.md) | sonnet | T12, T24, T25, T26 | — |
 | ⬜ | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | — |
@@ -240,6 +236,7 @@ flowchart LR
   T13 --> T41
   T11 --> T42
   T13 --> T42
+  T47 --> T42
   T12 --> T43
   T23 --> T43
   T26 --> T43
