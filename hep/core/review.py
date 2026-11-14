@@ -28,12 +28,13 @@ def _need_comment(comment, what: str) -> str:
 def _load_for_actor(conn, task_id, actor, actor_id, mandate_id, cfg) -> dict:
     """Задача для решения. Агент: по мандату (`load_owned`). Принципал: `actor_id` должен быть
     зарегистрированным Telegram-исполнителем принципала мандата самой задачи (аргумент `mandate_id`
-    для него не нужен и не учитывается); иначе `forbidden` — раньше любых сведений о состоянии."""
+    для него не нужен и не учитывается); иначе `forbidden` — раньше любых сведений о состоянии и раньше
+    ленивых таймеров (R45, R46(c)): таймеры — после проверки, затем задача перечитывается."""
     if actor == "agent":
         m = mandate.load_owned(conn, mandate_id, actor_id, cfg=cfg)
+        _task.load_for_mandate(conn, task_id, m["id"])      # чужая/неизвестная — task_not_found до таймеров (R45)
         timers.apply_due(conn, task_id)
         return _task.load_for_mandate(conn, task_id, m["id"])
-    timers.apply_due(conn, task_id)
     task = _task.load(conn, task_id)
     if task is None:
         raise HepError("task_not_found", "Задача не найдена", {"task_id": task_id})
@@ -41,7 +42,8 @@ def _load_for_actor(conn, task_id, actor, actor_id, mandate_id, cfg) -> dict:
     recipient = events.principal_recipient(conn, m) if m else None
     if not recipient or not actor_id or actor_id != recipient:
         raise HepError("forbidden", "Эту задачу решает только принципал мандата")
-    return task
+    timers.apply_due(conn, task_id)
+    return _task.load(conn, task_id)
 
 
 def review_task(conn, *, task_id, decision, comment=None, actor="agent", actor_id, mandate_id=None,
@@ -112,7 +114,8 @@ def resolve(conn, task: dict, winner, note, dispatcher_id) -> dict:
     """Решение диспетчера по спору (зовёт T33 внутри своей транзакции). Только `disputed`, иначе
     `task_unavailable` до любых денег (`finish_payout` принял бы и `submitted`, поэтому состояние
     проверяется здесь). `executor` → выплата (`decided_by='dispatcher'`); `caller` → возврат принципалу,
-    `refunded` и событие `task.refunded` (его пишет `finish_refund`)."""
+    `refunded` и событие `task.refunded` (его пишет `finish_refund`), тоже `decided_by='dispatcher'` (R61).
+    В историю пишется сырой `dispatcher_id` (R56); агент видит его как «диспетчер» (views, R61)."""
     if winner not in ("executor", "caller"):
         raise HepError("bad_input", "winner: executor или caller", {"winner": repr(winner)})
     if task["state"] != "disputed":
@@ -120,6 +123,7 @@ def resolve(conn, task: dict, winner, note, dispatcher_id) -> dict:
     if winner == "executor":
         return _task.finish_payout(conn, task, decided_by="dispatcher", actor=dispatcher_id, cfg=None,
                                    note=note or "")
+    task["decided_by"] = "dispatcher"          # сохраняет transition внутри finish_refund (R61)
     return _task.finish_refund(conn, task, to="refunded", actor=dispatcher_id, note=note or "", data={})
 
 

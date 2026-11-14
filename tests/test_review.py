@@ -553,3 +553,75 @@ def test_dispute_deadline_only_disputed(env):
             review.dispute_deadline(conn, _task.load(conn, task["id"]))
     assert code(e) == "task_unavailable"
     assert load(conn, task)["state"] == "submitted" and bal(conn, f"executor:{DOER}") == 0
+
+
+# ---------- T27 ----------
+
+def test_principal_forbidden_runs_no_timers_m3(env, monkeypatch):
+    """M3/R45: у принципала ленивые таймеры — только после проверки `forbidden`."""
+    from hep.core import timers
+    cfg, conn = env
+    task = mk(conn, cfg)
+    calls = []
+    real = timers.apply_due
+    monkeypatch.setattr(timers, "apply_due", lambda conn, tid: calls.append(tid) or real(conn, tid))
+    with pytest.raises(HepError) as e:
+        act(conn, cfg, task, "accept", actor="principal", actor_id=STRANGER)
+    assert code(e) == "forbidden" and calls == []
+    assert act(conn, cfg, task, "accept", actor="principal", actor_id=PRINCIPAL)["state"] == "settled"
+    assert calls == [task["id"]]
+
+
+def test_principal_review_sees_timer_result_m3(env):
+    """После проверки принципала таймеры применяются и задача перечитывается: просроченная приёмка уже
+    закрыта автоматически → `nothing_to_review` с `decided_by: auto`."""
+    cfg, conn = env
+    task = mk(conn, cfg)
+    clock.advance(clock.parse_iso(task["review_by"]) - clock.now())
+    with pytest.raises(HepError) as e:
+        act(conn, cfg, task, "accept", actor="principal", actor_id=PRINCIPAL)
+    assert code(e) == "nothing_to_review" and e.value.details == {"state": "settled", "decided_by": "auto"}
+
+
+@pytest.mark.parametrize("winner,state", [("executor", "settled"), ("caller", "refunded")])
+def test_resolve_decided_by_dispatcher_and_agent_history_r61(env, winner, state):
+    """R61: `decided_by='dispatcher'` при любом исходе спора; агент видит действие как «диспетчер»,
+    в базе остаётся сырой идентификатор (на нём держится R56)."""
+    from hep.core import get_task
+    cfg, conn = env
+    task = mk(conn, cfg)
+    act(conn, cfg, task, "dispute", "не то")
+    resolve(conn, task["id"], winner, "решено", dispatcher="tg1")
+    stored = load(conn, task)
+    assert stored["state"] == state and stored["decided_by"] == "dispatcher"
+    assert stored["history"][-1]["actor"] == "tg1"
+    view = get_task(conn, agent_id=AGENT, task_id=task["id"], mandate_id=MND)
+    assert view["decided_by"] == "dispatcher"
+    assert view["history"][-1]["actor"] == "диспетчер"
+    alias = executors.get_executor(conn, "tg1")["alias"]
+    assert "tg1" not in str(view["history"]) and alias not in str(view["history"])
+
+
+def test_agent_foreign_task_not_found_before_timers_r45(env, monkeypatch):
+    """R45: агент с чужим (другого мандата) или неизвестным task_id → task_not_found, таймеры не трогаются."""
+    from hep.core import timers
+    cfg, conn = env
+    with store.tx(conn):
+        m = store.doc_get(conn, "mandate", MND)
+        store.doc_put(conn, "mandate", "mnd_other", {**m, "id": "mnd_other"})
+    task = mk(conn, cfg)
+    clock.advance(clock.parse_iso(task["review_by"]) - clock.now())   # автоприёмка «должна»
+    calls = []
+    real = timers.apply_due
+    monkeypatch.setattr(timers, "apply_due", lambda conn, tid: calls.append(tid) or real(conn, tid))
+    for task_id in (task["id"], "tsk_nope"):
+        with pytest.raises(HepError) as e:
+            review_task(conn, task_id=task_id, decision="accept", actor="agent", actor_id=AGENT,
+                        mandate_id="mnd_other", cfg=cfg)
+        assert code(e) == "task_not_found"
+    assert calls == []
+    assert load(conn, task)["state"] == "submitted"
+    with pytest.raises(HepError) as e:                                # своя: таймер применён, задача перечитана
+        act(conn, cfg, task, "accept")
+    assert code(e) == "nothing_to_review" and e.value.details == {"state": "settled", "decided_by": "auto"}
+    assert calls == [task["id"]]

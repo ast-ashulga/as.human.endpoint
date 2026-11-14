@@ -510,3 +510,126 @@ def test_lenient_cfg_replace_dataclass(env):
     lenient_cfg = dataclasses.replace(cfg, geo_lenient=True)
     r = human(conn, agent_id=AGENT, template=WALK, input=walk_input(), idempotency_key="k1", cfg=lenient_cfg)
     assert load(conn, r["task_id"])["terms"]["lenient"] is True
+
+
+# ------------------------------------------------------------------------------ T27
+
+def test_inline_to_dispatcher_by_id_offered_r58(env):
+    """R58: HEP_DISPATCHERS=disp (ник), route_to='tg1' — тот же человек: сразу offered, без pending."""
+    cfg, conn = env
+    r = call(env, route_to="tg1", idempotency_key="k1")
+    assert r["state"] == "offered"
+    assert DISP_NOTICE in r["notices"]
+    assert deliveries(conn, "task.pending") == []
+
+
+def test_inline_to_dispatcher_by_username_when_config_has_id_r58(env):
+    cfg, conn = env
+    by_id = dataclasses.replace(cfg, dispatchers=("tg1",))
+    r = call(env, route_to="@disp", idempotency_key="k1", cfg=by_id)
+    assert r["state"] == "offered" and DISP_NOTICE in r["notices"]
+
+
+def test_inline_without_drafts_right_is_drafts_denied_before_resolve(env):
+    """Описание на месте без права на черновики → drafts_denied раньше разбора описания (иначе агент
+    получил бы bad_template/template_rejected за то, что ему всё равно нельзя)."""
+    cfg, conn = env
+    patch_mandate(conn, allow_drafts=False)
+    before = snapshot(conn)
+    for broken in ({"title": "Без слотов", "brief": "Пусто."}, dict(simple_inline(), title=5)):
+        with pytest.raises(HepError) as e:
+            call(env, template=broken, input=None, idempotency_key=None)
+        assert err(e) == "drafts_denied", broken
+    assert snapshot(conn) == before
+
+
+@pytest.mark.parametrize("route_to", ["vasya", "123", "@", "@ва-ся", "tg12a", "TG12", " @u2", "@u2 ", "tg١٢",
+                                      "user@host", "tg"])
+def test_route_to_bad_format_bad_input_in_envelope(env, route_to):
+    """route_to — только `@username` или `tg<цифры>`; иначе bad_input в конверте (раньше мандата)."""
+    cfg, conn = env
+    patch_mandate(conn, status="revoked")
+    with pytest.raises(HepError) as e:
+        call(env, route_to=route_to)
+    assert err(e) == "bad_input"
+    assert "route_to" in e.value.message
+
+
+def test_route_to_good_formats_pass_envelope(env):
+    cfg, conn = env
+    executors.register_executor(conn, chat_id=7, username="vasya_99", name="Вася")
+    for i, route_to in enumerate(("@vasya_99", "tg7", "@Vasya_99")):
+        r = call(env, template=WALK, input=walk_input(), route_to=route_to, idempotency_key=f"k{i}")
+        assert r["state"] == "offered" and r["terms"]["offered_to"] == route_to
+
+
+# ------------------------------------------------------------------------------ R62
+
+def test_dispatcher_shortcut_pins_route_to_executor_id_r62(env):
+    """R62: черновик без pending по адресату-диспетчеру закрепляется за этим человеком: route_to и offered_to —
+    его `tg<id>`; другой исполнитель с тем же ником (сменили ник) взять задачу не может."""
+    from hep.core import take, views
+    cfg, conn = env
+    r = call(env, route_to="@disp", idempotency_key="k1")
+    assert r["state"] == "offered" and DISP_NOTICE in r["notices"]
+    assert r["terms"]["offered_to"] == "@disp"                                     # как передал агент (R62a)
+    task = load(conn, r["task_id"])
+    assert task["route_to"] == "tg1" and task["terms"]["offered_to"] == "@disp"
+    assert views.executor_view(conn, r["task_id"])["draft_to_dispatcher"] is True
+    executors.register_executor(conn, chat_id=1, username="disp_new", name="Диспетчер")   # диспетчер сменил ник
+    executors.register_executor(conn, chat_id=9, username="disp", name="Самозванец")      # ник занял другой
+    with pytest.raises(HepError) as e:
+        take(conn, executor_id="tg9", task_id=r["task_id"], cfg=cfg)
+    assert err(e) == "forbidden"
+    assert take(conn, executor_id="tg1", task_id=r["task_id"], cfg=cfg)["state"] == "accepted"
+
+
+def test_dispatcher_shortcut_ambiguous_username_goes_pending_r62(env):
+    """R62: ник совпал у двух зарегистрированных (один — диспетчер по id) → без короткого пути, pending."""
+    cfg, conn = env
+    by_id = dataclasses.replace(cfg, dispatchers=("tg1",))
+    executors.register_executor(conn, chat_id=9, username="Disp", name="Двойник")
+    r = call(env, route_to="@disp", idempotency_key="k1", cfg=by_id)
+    assert r["state"] == "pending" and DISP_NOTICE not in r["notices"]
+    assert load(conn, r["task_id"])["route_to"] == "@disp"
+    assert deliveries(conn, "task.pending") == ["tg1"]
+
+
+def test_dispatcher_shortcut_unregistered_keeps_username_r62(env):
+    """Незарегистрированный диспетчер по нику из настроек: закреплять не за кем — route_to остаётся ником."""
+    cfg, conn = env
+    cfg2 = dataclasses.replace(cfg, dispatchers=("disp", "boss"))
+    r = call(env, route_to="@boss", idempotency_key="k1", cfg=cfg2)
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "@boss"
+    assert r["terms"]["offered_to"] == "@boss"
+
+
+def test_dispatcher_by_id_route_unchanged_r62(env):
+    cfg, conn = env
+    r = call(env, route_to="tg1", idempotency_key="k1")
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "tg1"
+
+
+def test_verified_template_to_dispatcher_keeps_route_as_given_r62(env):
+    """Короткий путь (черновик без pending) не применялся — route_to как передан."""
+    cfg, conn = env
+    r = call(env, template=WALK, input=walk_input(), route_to="@disp", idempotency_key="k1")
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "@disp"
+
+
+def test_pinned_shortcut_leaks_no_tg_id_to_agent_r62a(env):
+    """R62a: закреплён только внутренний route_to; в ответах агенту (human, повтор, get_task, list_tasks)
+    нет ни одного `tg<цифры>`, `offered_to` — ровно аргумент агента."""
+    import json
+    import re
+    from hep.core import get_task, list_tasks
+    cfg, conn = env
+    r = call(env, route_to="@disp", idempotency_key="k1")
+    assert r["state"] == "offered" and load(conn, r["task_id"])["route_to"] == "tg1"
+    replay = call(env, route_to="@disp", idempotency_key="k1")
+    assert replay["task_id"] == r["task_id"]
+    got = get_task(conn, agent_id=AGENT, task_id=r["task_id"], mandate_id=MND)
+    listed = list_tasks(conn, agent_id=AGENT, mandate_id=MND)
+    assert r["terms"]["offered_to"] == replay["terms"]["offered_to"] == "@disp"
+    text = json.dumps([r, replay, got, listed], ensure_ascii=False)
+    assert re.search(r"tg[0-9]+", text) is None, re.findall(r"tg[0-9]+", text)
