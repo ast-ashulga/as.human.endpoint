@@ -447,9 +447,3 @@ def test_resolve_latest_all_blocked_for_owner(conn, walk):
         templates.resolve(conn, "hep.demo/walk", "demo")
     assert ei.value.code == "template_blocked"
 
-
-# --- заглушки T32 -------------------------------------------------------------
-
-def test_catalog_stubs_remain():
-    with pytest.raises(NotImplementedError):
-        templates.catalog(None, "demo")
