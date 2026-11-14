@@ -1,11 +1,8 @@
 """Действия диспетчера. Импортирует ТОЛЬКО бот (hep/bot/): граница доверия, см. tests/test_trust_boundary.py.
 
-Каждая публичная функция открывает свою транзакцию (`store.tx`) и первым делом проверяет, что вызывающий —
-диспетчер (`executors.is_dispatcher` по `cfg`): иначе `forbidden`, до любых сведений о задаче или шаблоне.
-У `approve_pending`, `reject_pending`, `resolve_dispute` кто решает — часть контракта (`dispatcher_id`), он обязателен.
-У остальных функций контракт вызывающего не называет: они принимают необязательные `dispatcher_id` и `cfg`
-(только добавление к контракту). Если `dispatcher_id` передан — он проверяется так же; если нет — доверие
-остаётся за ботом (его обработчики проверяют `ctx.is_dispatcher`, R17/R18), как и сказано в карточке T33.
+Каждая публичная функция открывает свою транзакцию (`store.tx`), принимает обязательный keyword `dispatcher_id`
+и необязательный `cfg` и первым делом проверяет, что вызывающий — зарегистрированный диспетчер
+(`executors.is_dispatcher` по `cfg`): иначе `forbidden`, до любых чтений и записей (R50). Режима «без проверки» нет.
 
 Деньги двигают только `_task.finish_refund` / `review.resolve` (условный переход раньше денег).
 """
@@ -22,11 +19,8 @@ _FORBIDDEN = "Действие доступно только диспетчер�
 
 # --- общее ------------------------------------------------------------------------------------
 
-def _require_dispatcher(conn, dispatcher_id, cfg, *, required: bool = False) -> None:
-    """`forbidden`, если вызывающий не зарегистрированный исполнитель-диспетчер. Без `dispatcher_id` проверка
-    пропускается, только если `required=False` (см. модульную строку документации)."""
-    if dispatcher_id is None and not required:
-        return
+def _require_dispatcher(conn, dispatcher_id, cfg) -> None:
+    """`forbidden`, если вызывающий не зарегистрированный исполнитель-диспетчер (в том числе `None`)."""
     executor = executors.get_executor(conn, dispatcher_id)
     if executor is None or not executors.is_dispatcher(executor, cfg or load_config()):
         raise HepError("forbidden", _FORBIDDEN)
@@ -93,7 +87,7 @@ def _open_tasks(conn, states) -> list[dict]:
 
 # --- задачи -----------------------------------------------------------------------------------
 
-def list_pending(conn, *, dispatcher_id=None, cfg=None) -> list[dict]:
+def list_pending(conn, *, dispatcher_id, cfg=None) -> list[dict]:
     """Задачи в `pending` (ждут одобрения), по порядку создания: строка задачи + название шаблона, кто создал
     шаблон, отрендеренное задание и условия."""
     with store.tx(conn):
@@ -106,7 +100,7 @@ def list_pending(conn, *, dispatcher_id=None, cfg=None) -> list[dict]:
         return out
 
 
-def list_open_tasks(conn, *, dispatcher_id=None, cfg=None) -> list[dict]:
+def list_open_tasks(conn, *, dispatcher_id, cfg=None) -> list[dict]:
     """Все открытые задачи (не конечные состояния), по порядку создания."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
@@ -117,7 +111,7 @@ def approve_pending(conn, *, task_id, dispatcher_id, cfg=None) -> dict:
     """pending → offered; черновик `screened`; событие `task.offered`. Возвращает задачу."""
     cfg = cfg or load_config()
     with store.tx(conn):
-        _require_dispatcher(conn, dispatcher_id, cfg, required=True)
+        _require_dispatcher(conn, dispatcher_id, cfg)
         task = _load_task(conn, task_id)
         if task["state"] != "pending":
             raise _unavailable(task, "pending")
@@ -139,7 +133,7 @@ def reject_pending(conn, *, task_id, dispatcher_id, reason, cfg=None) -> dict:
     """pending → rejected с возвратом денег; черновик → `blocked` с той же причиной. Причина обязательна."""
     cfg = cfg or load_config()
     with store.tx(conn):
-        _require_dispatcher(conn, dispatcher_id, cfg, required=True)
+        _require_dispatcher(conn, dispatcher_id, cfg)
         reason = _need_text(reason, "Причина отказа")
         task = _load_task(conn, task_id)
         if task["state"] != "pending":
@@ -156,7 +150,7 @@ def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None
     """Решение спора (`review.resolve`): winner `executor` — выплата, `caller` — возврат принципалу."""
     cfg = cfg or load_config()
     with store.tx(conn):
-        _require_dispatcher(conn, dispatcher_id, cfg, required=True)
+        _require_dispatcher(conn, dispatcher_id, cfg)
         if note is not None and not isinstance(note, str):
             raise HepError("bad_input", "note должна быть строкой")
         task = _load_task(conn, task_id)
@@ -165,7 +159,7 @@ def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None
 
 # --- шаблоны ----------------------------------------------------------------------------------
 
-def verify_template(conn, *, ref, visibility=None, dispatcher_id=None, cfg=None) -> dict:
+def verify_template(conn, *, ref, dispatcher_id, visibility=None, cfg=None) -> dict:
     """draft → verified. `description` не короче 40 символов. `visibility` — переданная или прежняя."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
@@ -185,7 +179,7 @@ def verify_template(conn, *, ref, visibility=None, dispatcher_id=None, cfg=None)
         return templates.get_version(conn, record["id"], record["version"])
 
 
-def deprecate_template(conn, *, ref, successor=None, dispatcher_id=None, cfg=None) -> dict:
+def deprecate_template(conn, *, ref, dispatcher_id, successor=None, cfg=None) -> dict:
     """verified → deprecated; `successor` (если задан) должен существовать."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
@@ -202,7 +196,7 @@ def deprecate_template(conn, *, ref, successor=None, dispatcher_id=None, cfg=Non
         return templates.get_version(conn, record["id"], record["version"])
 
 
-def block_template(conn, *, ref, reason, dispatcher_id=None, cfg=None) -> dict:
+def block_template(conn, *, ref, reason, dispatcher_id, cfg=None) -> dict:
     """draft → blocked с причиной."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
@@ -215,7 +209,7 @@ def block_template(conn, *, ref, reason, dispatcher_id=None, cfg=None) -> dict:
         return templates.get_version(conn, record["id"], record["version"])
 
 
-def describe_template(conn, ref, *, dispatcher_id=None, cfg=None) -> dict:
+def describe_template(conn, ref, *, dispatcher_id, cfg=None) -> dict:
     """Карточка шаблона для диспетчера (R31): виден и приватный черновик любого принципала —
     `templates.describe` с `principal_id` владельца записи."""
     with store.tx(conn):
@@ -224,7 +218,7 @@ def describe_template(conn, ref, *, dispatcher_id=None, cfg=None) -> dict:
         return templates.describe(conn, record["ref"], record["owner"])
 
 
-def list_drafts(conn, *, dispatcher_id=None, cfg=None) -> list[dict]:
+def list_drafts(conn, *, dispatcher_id, cfg=None) -> list[dict]:
     """Черновики и заблокированные версии: ref, название, статус, `screened`, владелец, число задач, доли
     принятых явно и автоматически (`templates.stats`)."""
     with store.tx(conn):
@@ -247,7 +241,7 @@ def list_drafts(conn, *, dispatcher_id=None, cfg=None) -> list[dict]:
 
 # --- исполнители ------------------------------------------------------------------------------
 
-def grant_skills(conn, *, who, skills, dispatcher_id=None, cfg=None) -> dict:
+def grant_skills(conn, *, who, skills, dispatcher_id, cfg=None) -> dict:
     """Добавить навыки исполнителю. who: '@user' или 'tg123'; нет такого — `bad_input`."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
@@ -260,7 +254,7 @@ def grant_skills(conn, *, who, skills, dispatcher_id=None, cfg=None) -> dict:
         return executors.set_skills(conn, executor["id"], [s.strip() for s in skills])
 
 
-def list_executors(conn, *, dispatcher_id=None, cfg=None) -> list[dict]:
+def list_executors(conn, *, dispatcher_id, cfg=None) -> list[dict]:
     """Исполнители с навыками; `dispatcher` — признак роли по настройкам."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)

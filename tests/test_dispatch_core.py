@@ -120,7 +120,7 @@ def test_approve_blocked_template_refused(env):
     cfg, conn = env
     rec = draft(conn)
     task = pending(conn, cfg, rec)
-    dispatch.block_template(conn, ref=rec["ref"], reason="опасно", cfg=cfg)
+    dispatch.block_template(conn, ref=rec["ref"], reason="опасно", dispatcher_id=DISP, cfg=cfg)
     with pytest.raises(HepError) as e:
         dispatch.approve_pending(conn, task_id=task["id"], dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "template_blocked"
@@ -185,10 +185,10 @@ def test_verify_requires_description_40(env):
     ok = draft(conn, "Нормальное", extra={"description": "x" * 40})
     for rec in (short, none):
         with pytest.raises(HepError) as e:
-            dispatch.verify_template(conn, ref=rec["ref"], cfg=cfg)
+            dispatch.verify_template(conn, ref=rec["ref"], dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_template" and "40" in e.value.message
         assert version(conn, rec)["status"] == "draft"
-    out = dispatch.verify_template(conn, ref=ok["ref"], cfg=cfg)
+    out = dispatch.verify_template(conn, ref=ok["ref"], dispatcher_id=DISP, cfg=cfg)
     assert out["status"] == "verified" and out["ref"] == ok["ref"]
     assert version(conn, ok)["status"] == "verified"
 
@@ -198,10 +198,10 @@ def test_verify_only_draft(env):
     for rec in (version(conn, {"id": "hep.demo/walk", "version": "0.0.1"}),
                 draft(conn, "Закрытый", status="blocked", blocked_reason="нет", extra={"description": LONG})):
         with pytest.raises(HepError) as e:
-            dispatch.verify_template(conn, ref=rec["ref"], cfg=cfg)
+            dispatch.verify_template(conn, ref=rec["ref"], dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_template" and "только черновик" in e.value.message
     with pytest.raises(HepError) as e:
-        dispatch.verify_template(conn, ref="p.demo/net-takogo@0.0.1", cfg=cfg)
+        dispatch.verify_template(conn, ref="p.demo/net-takogo@0.0.1", dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "template_not_found"
 
 
@@ -210,18 +210,18 @@ def test_verify_keeps_private_by_default_and_public_option(env):
     a = draft(conn, "Первый", extra={"description": LONG})
     b = draft(conn, "Второй", extra={"description": LONG})
     c = draft(conn, "Третий", extra={"description": LONG})
-    assert dispatch.verify_template(conn, ref=a["ref"], cfg=cfg)["visibility"] == "private"
+    assert dispatch.verify_template(conn, ref=a["ref"], dispatcher_id=DISP, cfg=cfg)["visibility"] == "private"
     assert version(conn, a)["visibility"] == "private"
-    assert dispatch.verify_template(conn, ref=b["ref"], visibility="public", cfg=cfg)["visibility"] == "public"
+    assert dispatch.verify_template(conn, ref=b["ref"], visibility="public", dispatcher_id=DISP, cfg=cfg)["visibility"] == "public"
     assert version(conn, b)["visibility"] == "public"
     with store.tx(conn):                                    # публичный verified виден другому принципалу
         assert templates.resolve(conn, b["ref"], "other")["status"] == "verified"
     with pytest.raises(HepError) as e:
-        dispatch.verify_template(conn, ref=c["ref"], visibility="secret", cfg=cfg)
+        dispatch.verify_template(conn, ref=c["ref"], visibility="secret", dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "bad_input" and version(conn, c)["status"] == "draft"
     # без версии в ссылке — последняя версия шаблона
     d = draft(conn, "Четвёртый", extra={"description": LONG})
-    assert dispatch.verify_template(conn, ref=d["id"], cfg=cfg)["ref"] == d["ref"]
+    assert dispatch.verify_template(conn, ref=d["id"], dispatcher_id=DISP, cfg=cfg)["ref"] == d["ref"]
 
 
 # -------------------------------------------------------------------------------------- deprecate
@@ -229,8 +229,8 @@ def test_verify_keeps_private_by_default_and_public_option(env):
 def test_deprecate_new_tasks_get_successor(env):
     cfg, conn = env
     rec = draft(conn, "Старый", extra={"description": LONG})
-    dispatch.verify_template(conn, ref=rec["ref"], cfg=cfg)
-    out = dispatch.deprecate_template(conn, ref=rec["ref"], successor=WALK, cfg=cfg)
+    dispatch.verify_template(conn, ref=rec["ref"], dispatcher_id=DISP, cfg=cfg)
+    out = dispatch.deprecate_template(conn, ref=rec["ref"], successor=WALK, dispatcher_id=DISP, cfg=cfg)
     assert out["status"] == "deprecated" and out["successor"] == WALK
     with pytest.raises(HepError) as e:
         hep.core.human(conn, agent_id="claude-code", template=rec["ref"], input={"answer": "x"}, cfg=cfg)
@@ -240,21 +240,21 @@ def test_deprecate_new_tasks_get_successor(env):
 def test_deprecate_rules(env):
     cfg, conn = env
     ok = draft(conn, "Проверенный", extra={"description": LONG})
-    dispatch.verify_template(conn, ref=ok["ref"], cfg=cfg)
-    plain = dispatch.deprecate_template(conn, ref=ok["ref"], cfg=cfg)
+    dispatch.verify_template(conn, ref=ok["ref"], dispatcher_id=DISP, cfg=cfg)
+    plain = dispatch.deprecate_template(conn, ref=ok["ref"], dispatcher_id=DISP, cfg=cfg)
     assert plain["status"] == "deprecated" and plain["successor"] is None
     # только из verified
     d = draft(conn, "Чернновик", extra={"description": LONG})
     for ref in (d["ref"], ok["ref"]):
         with pytest.raises(HepError) as e:
-            dispatch.deprecate_template(conn, ref=ref, cfg=cfg)
+            dispatch.deprecate_template(conn, ref=ref, dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_template"
     # преемник обязан существовать
     v = draft(conn, "Ещё один", extra={"description": LONG})
-    dispatch.verify_template(conn, ref=v["ref"], cfg=cfg)
+    dispatch.verify_template(conn, ref=v["ref"], dispatcher_id=DISP, cfg=cfg)
     for bad in ("p.demo/net-takogo@0.0.1", "мусор!!", "p.demo/net-takogo"):
         with pytest.raises(HepError) as e:
-            dispatch.deprecate_template(conn, ref=v["ref"], successor=bad, cfg=cfg)
+            dispatch.deprecate_template(conn, ref=v["ref"], successor=bad, dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_input"
         assert version(conn, v)["status"] == "verified"
 
@@ -264,22 +264,22 @@ def test_deprecate_rules(env):
 def test_block_template(env):
     cfg, conn = env
     rec = draft(conn)
-    out = dispatch.block_template(conn, ref=rec["ref"], reason="сомнительно", cfg=cfg)
+    out = dispatch.block_template(conn, ref=rec["ref"], reason="сомнительно", dispatcher_id=DISP, cfg=cfg)
     assert out["status"] == "blocked" and out["blocked_reason"] == "сомнительно"
     with store.tx(conn):
         with pytest.raises(HepError) as e:
             templates.resolve(conn, rec["ref"], "demo")
     assert e.value.code == "template_blocked"
     with pytest.raises(HepError) as e:                       # не draft
-        dispatch.block_template(conn, ref=rec["ref"], reason="ещё раз", cfg=cfg)
+        dispatch.block_template(conn, ref=rec["ref"], reason="ещё раз", dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "bad_template"
     with pytest.raises(HepError) as e:
-        dispatch.block_template(conn, ref=WALK, reason="нельзя", cfg=cfg)
+        dispatch.block_template(conn, ref=WALK, reason="нельзя", dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "bad_template"
     fresh = draft(conn, "Другой")
     for reason in (None, "", "  "):
         with pytest.raises(HepError) as e:
-            dispatch.block_template(conn, ref=fresh["ref"], reason=reason, cfg=cfg)
+            dispatch.block_template(conn, ref=fresh["ref"], reason=reason, dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_input"
     assert version(conn, fresh)["status"] == "draft"
 
@@ -290,20 +290,20 @@ def test_grant_skills_unknown_user(env):
     cfg, conn = env
     for who in ("@nobody", "tg999", "мусор тут", None):
         with pytest.raises(HepError) as e:
-            dispatch.grant_skills(conn, who=who, skills=["dev.qa"], cfg=cfg)
+            dispatch.grant_skills(conn, who=who, skills=["dev.qa"], dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_input" and "/start" in e.value.message and "исполнитель не найден" in e.value.message
 
 
 def test_grant_skills_adds_by_handle_or_id(env):
     cfg, conn = env
-    out = dispatch.grant_skills(conn, who="@QA", skills=["dev.qa"], cfg=cfg)
+    out = dispatch.grant_skills(conn, who="@QA", skills=["dev.qa"], dispatcher_id=DISP, cfg=cfg)
     assert out["id"] == USER and out["skills"] == ["dev.qa"]
-    out = dispatch.grant_skills(conn, who="tg2", skills=["dev.qa", "dev.review"], cfg=cfg)
+    out = dispatch.grant_skills(conn, who="tg2", skills=["dev.qa", "dev.review"], dispatcher_id=DISP, cfg=cfg)
     assert out["skills"] == ["dev.qa", "dev.review"]
     assert executors.get_executor(conn, USER)["skills"] == ["dev.qa", "dev.review"]
     for bad in ([], "dev.qa", ["dev.qa", ""], [1]):
         with pytest.raises(HepError) as e:
-            dispatch.grant_skills(conn, who="@qa", skills=bad, cfg=cfg)
+            dispatch.grant_skills(conn, who="@qa", skills=bad, dispatcher_id=DISP, cfg=cfg)
         assert e.value.code == "bad_input"
 
 
@@ -363,14 +363,14 @@ def test_list_pending_and_open_tasks(env):
     off = make_task(conn, template_ref=WALK, state="offered", cfg=cfg)
     acc = make_task(conn, template_ref=WALK, state="accepted", executor_id="tg3", cfg=cfg)
     done = make_task(conn, template_ref=WALK, state="settled", executor_id="tg3", cfg=cfg)
-    got = dispatch.list_pending(conn, cfg=cfg)
+    got = dispatch.list_pending(conn, dispatcher_id=DISP, cfg=cfg)
     assert [t["id"] for t in got] == [p["id"]]
     item = got[0]
     assert item["template_ref"] == rec["ref"] and item["agent_id"] == "test-agent"
     assert item["reward"] == p["reward"] and item["state"] == "pending"
-    open_ids = [t["id"] for t in dispatch.list_open_tasks(conn, cfg=cfg)]
+    open_ids = [t["id"] for t in dispatch.list_open_tasks(conn, dispatcher_id=DISP, cfg=cfg)]
     assert open_ids == [p["id"], off["id"], acc["id"]] and done["id"] not in open_ids
-    assert {t["state"] for t in dispatch.list_open_tasks(conn, cfg=cfg)} == {"pending", "offered", "accepted"}
+    assert {t["state"] for t in dispatch.list_open_tasks(conn, dispatcher_id=DISP, cfg=cfg)} == {"pending", "offered", "accepted"}
 
 
 def test_list_drafts_stats_and_flags(env):
@@ -378,12 +378,12 @@ def test_list_drafts_stats_and_flags(env):
     a = draft(conn, "Принятый", extra={"description": LONG}, screened=True)
     b = draft(conn, "Закрытый", status="blocked", blocked_reason="нельзя")
     verified = draft(conn, "Проверенный", extra={"description": LONG})
-    dispatch.verify_template(conn, ref=verified["ref"], cfg=cfg)
+    dispatch.verify_template(conn, ref=verified["ref"], dispatcher_id=DISP, cfg=cfg)
     make_task(conn, template_ref=a["ref"], state="settled", executor_id="tg3", decided_by="agent", cfg=cfg)
     make_task(conn, template_ref=a["ref"], state="settled", executor_id="tg3", decided_by="auto", cfg=cfg)
     make_task(conn, template_ref=a["ref"], state="offered", cfg=cfg)
     make_task(conn, template_ref=a["ref"], state="offered", cfg=cfg)
-    rows = {r["ref"]: r for r in dispatch.list_drafts(conn, cfg=cfg)}
+    rows = {r["ref"]: r for r in dispatch.list_drafts(conn, dispatcher_id=DISP, cfg=cfg)}
     assert set(rows) == {a["ref"], b["ref"]}                 # verified и стартовые сюда не попадают
     assert rows[a["ref"]]["screened"] is True and rows[a["ref"]]["status"] == "draft"
     assert rows[a["ref"]]["tasks"] == 4
@@ -396,7 +396,7 @@ def test_list_drafts_stats_and_flags(env):
 def test_list_executors(env):
     cfg, conn = env
     executors.set_skills(conn, USER, ["dev.qa"])
-    rows = {r["id"]: r for r in dispatch.list_executors(conn, cfg=cfg)}
+    rows = {r["id"]: r for r in dispatch.list_executors(conn, dispatcher_id=DISP, cfg=cfg)}
     assert set(rows) == {"tg1", "tg2", "tg3"}
     assert rows["tg2"]["skills"] == ["dev.qa"] and rows["tg2"]["username"] == "qa"
     assert rows["tg1"]["dispatcher"] is True and rows["tg2"]["dispatcher"] is False
@@ -408,7 +408,7 @@ def test_describe_template_sees_foreign_private_draft(env):
     cfg, conn = env
     rec = draft(conn, "Чужой", principal_id="somebody")
     make_task(conn, template_ref=rec["ref"], state="offered", cfg=cfg)
-    out = dispatch.describe_template(conn, rec["ref"], cfg=cfg)
+    out = dispatch.describe_template(conn, rec["ref"], dispatcher_id=DISP, cfg=cfg)
     assert out["ref"] == rec["ref"] and out["status"] == "draft" and out["visibility"] == "private"
     assert out["own"] is True                                 # принципал — владелец записи
     assert out["content"]["title"] == "Чужой"
@@ -419,10 +419,10 @@ def test_describe_template_sees_foreign_private_draft(env):
             templates.describe(conn, rec["ref"], "demo")
     assert e.value.code == "template_not_found"
     # публичный стартовый и без версии в ссылке
-    assert dispatch.describe_template(conn, "hep.demo/walk", cfg=cfg)["ref"] == WALK
-    assert dispatch.describe_template(conn, rec["id"], cfg=cfg)["ref"] == rec["ref"]
+    assert dispatch.describe_template(conn, "hep.demo/walk", dispatcher_id=DISP, cfg=cfg)["ref"] == WALK
+    assert dispatch.describe_template(conn, rec["id"], dispatcher_id=DISP, cfg=cfg)["ref"] == rec["ref"]
     with pytest.raises(HepError) as e:
-        dispatch.describe_template(conn, "p.nobody/net@0.0.1", cfg=cfg)
+        dispatch.describe_template(conn, "p.nobody/net@0.0.1", dispatcher_id=DISP, cfg=cfg)
     assert e.value.code == "template_not_found"
 
 
@@ -435,7 +435,7 @@ def test_every_action_forbidden_for_non_dispatcher(env):
     pend = pending(conn, cfg, rec)
     dis = disputed(conn, cfg)
     verified = draft(conn, "Для устаревания", extra={"description": LONG})
-    dispatch.verify_template(conn, ref=verified["ref"], cfg=cfg)
+    dispatch.verify_template(conn, ref=verified["ref"], dispatcher_id=DISP, cfg=cfg)
     snapshot = (count_events(conn), conn.execute("SELECT COUNT(*) FROM task").fetchone()[0],
                 conn.execute("SELECT group_concat(status || screened || visibility) FROM template_version").fetchone()[0],
                 ledger(conn))
@@ -459,7 +459,7 @@ def test_every_action_forbidden_for_non_dispatcher(env):
         "describe_template": lambda who: dispatch.describe_template(conn, rec["ref"], dispatcher_id=who, cfg=cfg),
     }
     for name, call in calls.items():
-        for who in (USER, "tg999", "", 5, "@disp"):
+        for who in (USER, "tg999", "", 5, "@disp", None):
             with pytest.raises(HepError) as e:
                 call(who)
             assert e.value.code == "forbidden", (name, who)
@@ -469,7 +469,17 @@ def test_every_action_forbidden_for_non_dispatcher(env):
     assert executors.get_executor(conn, USER)["skills"] == []
 
 
-def test_dispatcher_id_required_where_contract_names_caller(env):
+def test_dispatcher_id_is_required_keyword_everywhere():
+    import inspect
+    names = ("list_pending", "approve_pending", "reject_pending", "verify_template", "deprecate_template",
+             "block_template", "grant_skills", "list_drafts", "list_executors", "list_open_tasks",
+             "describe_template", "resolve_dispute")
+    for name in names:
+        param = inspect.signature(getattr(dispatch, name)).parameters["dispatcher_id"]
+        assert param.kind is param.KEYWORD_ONLY and param.default is param.empty, name
+
+
+def test_dispatcher_id_required_for_task_actions(env):
     cfg, conn = env
     task = pending(conn, cfg, draft(conn))
     with pytest.raises(HepError) as e:
