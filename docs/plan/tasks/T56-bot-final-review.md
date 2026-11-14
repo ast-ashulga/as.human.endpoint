@@ -4,10 +4,10 @@ title: Финальное ревью — бот: /block правит карто�
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: opus-impl
 depends_on: [T39]
 files: [hep/bot/dispatcher.py, hep/bot/notify.py, hep/bot/principal.py, hep/bot/dialog.py, hep/bot/executor.py, hep/bot/slot_ui/photo.py, hep/bot/slot_ui/location.py, hep/bot/slot_ui/checklist.py, tests/test_dispatcher_bot.py, tests/test_notify.py, tests/test_principal_bot.py, tests/test_dialog.py, tests/test_executor_commands.py, tests/test_slot_checklist.py, tests/test_slot_location.py, tests/test_slot_photo.py, tests/test_bot_waits.py]
 verify: pytest -q

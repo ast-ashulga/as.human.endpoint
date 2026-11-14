@@ -4,7 +4,7 @@ title: Финальное ревью — ядро: task.submitted при воз�
 wave: 2
 stage: 4
 lane: core
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

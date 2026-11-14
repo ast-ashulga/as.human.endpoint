@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ███████████████░░░░░ 50/68 (74%)
+**Всего:** ███████████████░░░░░ 51/68 (75%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,7 +12,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `██████████████████░░ 35/38 (92%)` |
+| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `███████████████████░ 36/38 (95%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
@@ -24,7 +24,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T39 | [Финальное ревью — ядро: task.submitted при возврате, получатели pending, деньги по спору](tasks/T39-core-final-review.md) | sonnet | T36, T37, T38, T55, T71 | sonnet-impl |
+| 🟨 | T56 | [Финальное ревью — бот: /block правит карточки, принципал после возврата, деньги по спору, мелочи](tasks/T56-bot-final-review.md) | opus + advisor | T39 | opus-impl |
 
 ## 🟪 На ревью (0)
 
@@ -83,7 +83,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50, T34, T37 | opus-impl |
 | ✅ | T37 | [После прогона — ядро: адресный отказ закрывает задачу, получатели событий, review_by](tasks/T37-core-lifecycle-events.md) | sonnet + advisor | T27, T35 | sonnet-impl |
 | ✅ | T38 | [После прогона — ядро: my_tasks отдаёт задачи в споре](tasks/T38-my-tasks-disputed.md) | haiku | T37, T36 | haiku-impl |
-| 🟨 | T39 | [Финальное ревью — ядро: task.submitted при возврате, получатели pending, деньги по спору](tasks/T39-core-final-review.md) | sonnet | T36, T37, T38, T55, T71 | sonnet-impl |
+| ✅ | T39 | [Финальное ревью — ядро: task.submitted при возврате, получатели pending, деньги по спору](tasks/T39-core-final-review.md) | sonnet | T36, T37, T38, T55, T71 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
@@ -100,7 +100,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T53 | [После прогона — команды исполнителя: /tasks, /my, /wallet, адресное предложение](tasks/T53-executor-commands.md) | sonnet | T36, T49 | sonnet-impl |
 | ✅ | T54 | [После прогона — карточки принципала и диспетчера: правка устаревших, спор, черновик, доработка одним сообщением](tasks/T54-cards-dispute-drafts.md) | opus + advisor | T36, T37, T49 | opus-impl |
 | ✅ | T55 | [После прогона — бот: полировка счётчика фото, «Оставить как было», правки карточек](tasks/T55-bot-polish.md) | sonnet | T52, T54, T38 | sonnet-impl |
-| ⬜ | T56 | [Финальное ревью — бот: /block правит карточки, принципал после возврата, деньги по спору, мелочи](tasks/T56-bot-final-review.md) | opus + advisor | T39 | — |
+| 🟨 | T56 | [Финальное ревью — бот: /block правит карточки, принципал после возврата, деньги по спору, мелочи](tasks/T56-bot-final-review.md) | opus + advisor | T39 | opus-impl |
 | ✅ | T71 | [После прогона — документы: решения R68–R85, тексты бота, contracts](tasks/T71-docs-smoke-fixes.md) | sonnet | T29, T36, T37, T49, T52, T53, T54 | sonnet-impl |
 | ⬜ | T72 | [Финальное ревью — документы: R87–R90](tasks/T72-docs-final-review.md) | sonnet | T39, T56 | — |
 
@@ -459,7 +459,7 @@ flowchart LR
   style T36 fill:#c8f7c5
   style T37 fill:#c8f7c5
   style T38 fill:#c8f7c5
-  style T39 fill:#fff3b0
+  style T39 fill:#c8f7c5
   style T40 fill:#c8f7c5
   style T41 fill:#c8f7c5
   style T42 fill:#c8f7c5
@@ -476,7 +476,7 @@ flowchart LR
   style T53 fill:#c8f7c5
   style T54 fill:#c8f7c5
   style T55 fill:#c8f7c5
-  style T56 fill:#eeeeee
+  style T56 fill:#fff3b0
   style T60 fill:#eeeeee
   style T61 fill:#eeeeee
   style T62 fill:#eeeeee
