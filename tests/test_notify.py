@@ -4,6 +4,8 @@
 вычисляются после возврата/спора, выставляют `hep_env` (R44). Диспетчеры — `tg1` (@disp), `tg4` (@disp2), исполнитель — `tg2`.
 Тексты — литералами; `hep.bot.notify` на уровне модуля не импортируется (харнесс подставляет свои реестры).
 """
+import json
+
 import pytest
 
 from hep import clock, core, store
@@ -689,4 +691,97 @@ def test_demo_owner_in_three_roles_end_to_end(tmp_path, monkeypatch, frozen_cloc
         assert app.cards_of(conn, pending["id"]) == []
         h.step()
         assert conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0] == 0
+    conn.close()
+
+
+# --------------------------------------------------------------------------------------- T56 fix: R90a
+
+def _redo_limit(conn, ref, limit):
+    """Тесту нужна вторая доработка: redo_limit версии шаблона в базе (стартовые шаблоны — 1)."""
+    tid, _, version = ref.partition("@")
+    with store.tx(conn):
+        row = conn.execute("SELECT content FROM template_version WHERE id = ? AND version = ?", (tid, version)).fetchone()
+        content = json.loads(row["content"])
+        content["redo_limit"] = limit
+        conn.execute("UPDATE template_version SET content = ? WHERE id = ? AND version = ?",
+                     (json.dumps(content, ensure_ascii=False), tid, version))
+
+
+def _principal_cards_open(pw, task, chat=2):
+    from hep.bot import app
+    return [c for c in app.cards_of(pw.conn, task["id"]) if c["chat_id"] == chat and c["kind"] == "submitted"]
+
+
+def test_lagging_bot_second_redo_and_abort_leave_live_card(pw):
+    """R90a (1): бот отстал — доработка №1, повторная сдача, доработка №2 и отказ доставляются одним шагом. Карточка
+    №2 закрыта строкой доработки, поэтому карточка №3 не пропускается: у принципала есть живая карточка."""
+    _redo_limit(pw.conn, WALK, 2)
+    task = make_task(pw.conn, template_ref=WALK, state="submitted", executor_id="tg3", ever_submitted=1,
+                     result=_photo_result(pw.cfg, 3), cfg=pw.cfg)
+    with store.tx(pw.conn):
+        events.emit(pw.conn, "task.submitted", task, {}, cfg=pw.cfg)
+    pw.h.step()
+    assert len(_principal_cards_open(pw, task)) == 1
+    core.review_task(pw.conn, task_id=task["id"], decision="redo", comment="Ещё фото", actor="agent",
+                     actor_id="claude-code", cfg=pw.cfg)
+    core.submit(pw.conn, executor_id="tg3", task_id=task["id"], result=_photo_result(pw.cfg, 3), cfg=pw.cfg)
+    core.review_task(pw.conn, task_id=task["id"], decision="redo", comment="И ещё", actor="agent",
+                     actor_id="claude-code", cfg=pw.cfg)
+    assert core.abort(pw.conn, executor_id="tg3", task_id=task["id"], reason="не успеваю", cfg=pw.cfg) == "returned"
+    pw.h.step()
+    open_cards = _principal_cards_open(pw, task)
+    assert len(open_cards) == 1
+    live = next(m for m in pw.h.adapter.outbox if m["chat_id"] == 2 and m["message_id"] == open_cards[0]["message_id"])
+    assert live["buttons"] and live["text"].startswith("📥 Сдано")
+    assert pw.conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0] == 0
+
+
+def test_dispute_card_skips_album_already_sent_with_submitted_card(tmp_path, monkeypatch, frozen_clock):
+    """R90a (4): демо-владелец (принципал и диспетчер в одном чате) уже получил альбом этой сдачи с «📥 Сдано» —
+    карточка спора приходит без второго альбома. Диспетчер в другом чате альбом получает."""
+    cfg, conn = init_db(tmp_path, principal_tg="tg1", dispatchers=("disp", "disp2"))
+    hep_env(monkeypatch, cfg)
+    executors.register_executor(conn, chat_id=DISP2, username="disp2", name="Второй диспетчер")
+    executors.register_executor(conn, chat_id=3, username="worker", name="Рабочий")
+    with BotHarness(cfg, conn) as h:
+        task = make_task(conn, template_ref=WALK, state="submitted", executor_id="tg3", ever_submitted=1,
+                         result=_photo_result(cfg), cfg=cfg)
+        with store.tx(conn):
+            events.emit(conn, "task.submitted", task, {}, cfg=cfg)
+        h.step()
+
+        def albums(chat):
+            return [m for m in h.adapter.outbox if m["chat_id"] == chat and m["kind"] == "photos"]
+        assert len(albums(DISP)) == 1 and albums(DISP2) == []
+        h.press_label(DISP, "Оспорить")
+        h.send_text(DISP, "Не то место")
+        with store.tx(conn):
+            assert core.executor_view(conn, task["id"])["state"] == "disputed"
+        h.step()
+        assert len(albums(DISP)) == 1                                   # второго альбома владельцу нет
+        assert len(albums(DISP2)) == 1                                  # другой диспетчер — с альбомом
+        dispute_cards = [m for m in h.adapter.outbox if m["chat_id"] == DISP and m["kind"] == "text"
+                         and any(d.startswith("dr:") for row in (m["buttons"] or []) for _, d in row)]
+        assert len(dispute_cards) == 1
+    conn.close()
+
+
+def test_dispute_album_sent_after_new_submission(tmp_path, monkeypatch, frozen_clock):
+    """Альбом «📥 Сдано» был у другой сдачи (метка `submitted_at` не совпадает) — карточка спора шлёт альбом."""
+    from hep.bot import app, notify
+    cfg, conn = init_db(tmp_path, principal_tg="tg1")
+    hep_env(monkeypatch, cfg)
+    executors.register_executor(conn, chat_id=3, username="worker", name="Рабочий")
+    with BotHarness(cfg, conn) as h:
+        task = make_task(conn, template_ref=WALK, state="submitted", executor_id="tg3", ever_submitted=1,
+                         result=_photo_result(cfg), cfg=cfg)
+        with store.tx(conn):
+            events.emit(conn, "task.submitted", task, {}, cfg=cfg)
+        h.step()
+        card = next(c for c in app.cards_of(conn, task["id"]) if c["kind"] == "submitted")
+        notify._patch_card(conn, task["id"], card["chat_id"], card["message_id"], album="2000-01-01T00:00:00+00:00")
+        h.press_label(DISP, "Оспорить")
+        h.send_text(DISP, "Не то место")
+        h.step()
+        assert len([m for m in h.adapter.outbox if m["chat_id"] == DISP and m["kind"] == "photos"]) == 2
     conn.close()

@@ -28,9 +28,10 @@ WARNING, карточка остаётся в реестре, следующее
 слишком старое) — WARNING, карточка забыта, доставка идёт дальше. Сбой альбома фото после отправленной карточки —
 WARNING, доставка засчитывается, карточка не повторяется. `template.created` разбирается в конце шага
 и не шлётся, если в этом же шаге получателю доставлена карточка `task.pending` той же версии шаблона (R82).
-В одном шаге доставки один чат получает альбом фото задачи не больше одного раза (R90, M6) и одну карточку задачи
-одного вида (`(role, kind)`): например, две `task.submitted` одной задачи в одном шаге (сдача, доработка и возврат
-между шагами бота) дают одну карточку «📥 Сдано» с одним альбомом.
+В одном шаге доставки один чат получает альбом фото задачи не больше одного раза (R90, M6); повторная карточка задачи
+того же вида (`(role, kind)`) в этом шаге пропускается, только если отправленная раньше ещё открыта в реестре (R90a):
+две `task.submitted` подряд дают одну карточку, а после доработки между ними — новую. Карточка «📥 Сдано», с которой
+ушёл альбом, помечается `album` = `submitted_at`; карточка спора в тот же чат по той же сдаче альбом не повторяет.
 """
 import logging
 import re
@@ -230,8 +231,29 @@ def render_disputed(conn, cfg, event, recipient, ctx):
         out.append((_clip(f"⚖️ Заказчик оспорил „{_title(conn, task['id'])}“: {reason}. Решит диспетчер"), None, []))
     if ctx.is_dispatcher and task.get("state") == "disputed":
         text, buttons = dispatcher.dispute_message(ctx, task)
-        out.append((_clip(text), buttons or None, dispatcher.dispute_photos(ctx, task), ("dispatcher", "dispute")))
+        photos = [] if _album_shown(conn, task, ctx.ev.chat_id) else dispatcher.dispute_photos(ctx, task)
+        out.append((_clip(text), buttons or None, photos, ("dispatcher", "dispute")))
     return out
+
+
+def _album_shown(conn, task: dict, chat_id: int) -> bool:
+    """R90a (4): в этот чат уже ушёл альбом этой же сдачи вместе с карточкой «📥 Сдано» (демо-владелец — принципал и
+    диспетчер в одном чате). Сдача узнаётся по метке `album` карточки = `submitted_at` задачи: он ставится при каждой
+    сдаче и не меняется ни спором, ни возвратом с прежним результатом (R87)."""
+    marker = task.get("submitted_at")
+    return bool(marker) and any(c["chat_id"] == chat_id and c.get("kind") == "submitted" and c.get("album") == marker
+                                for c in app.cards_of(conn, task["id"]))
+
+
+def mark_album(conn, task_id: str, chat_id: int, message_id: int) -> None:
+    """Запомнить на карточке «📥 Сдано», что с ней ушёл альбом этой сдачи (`album` = `submitted_at`, R90a). Сбой —
+    WARNING: это только защита от повторного альбома."""
+    try:
+        task = _task_of(conn, task_id)
+        if task and task.get("submitted_at"):
+            _patch_card(conn, task_id, chat_id, message_id, album=task["submitted_at"])
+    except Exception:
+        log.warning("метка альбома карточки %s (задача %s) не записана", message_id, task_id, exc_info=True)
 
 
 def _resolved_by(task: dict, recipient: str) -> bool:
@@ -507,6 +529,16 @@ def _send_photos(bot, chat_id: int, photos, what: str) -> None:
                     _scrub(bot, str(e)))
 
 
+def _open_card_from_step(conn, cards: set, chat_id: int, task_id: str, card) -> bool:
+    """R90a (1): повторную карточку пропускаем, только если такая карточка `(chat, role, kind)` задачи ушла в этом
+    шаге и ещё открыта в реестре (её не закрыло событие между ними — например, доработка)."""
+    if (chat_id, task_id, tuple(card)) not in cards:
+        return False
+    role, kind = card
+    return any(c["chat_id"] == chat_id and c.get("role") == role and c.get("kind") == kind
+               for c in app.cards_of(conn, task_id))
+
+
 def deliver_pending(bot) -> int:
     """store.pending_deliveries → renderer → adapter → правка карточек → mark_delivered. Возвращает число доставленных
     сообщений-событий (пропущенные и неудавшиеся не считаются). `template.created` — в конце шага (R82)."""
@@ -540,8 +572,9 @@ def deliver_pending(bot) -> int:
             for message in messages or []:
                 text, buttons, photos, card = _unpack(message)
                 task_id = row.get("task_id")
-                if card and task_id and (chat_id, task_id, tuple(card)) in cards:
-                    log.info("%s: такая карточка задачи уже ушла в этот чат в этом шаге, вторую не шлём", what)
+                if card and task_id and _open_card_from_step(bot.conn, cards, chat_id, task_id, card):
+                    log.info("%s: такая карточка задачи уже ушла в этот чат в этом шаге и открыта, вторую не шлём",
+                             what)
                     continue
                 message_id = bot.adapter.send(chat_id, _clip(text), buttons or None)
                 if card and task_id:
@@ -553,6 +586,8 @@ def deliver_pending(bot) -> int:
                     _send_photos(bot, chat_id, photos, what)
                     if task_id:
                         albums.add((chat_id, task_id))
+                        if card and card[1] == "submitted":
+                            mark_album(bot.conn, task_id, chat_id, message_id)
         except Exception as e:
             if _on_error(bot, row, what, e):
                 break          # сеть / лимит / сервер: повторим на следующем шаге, остальные не пробуем

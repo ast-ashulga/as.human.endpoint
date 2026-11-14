@@ -251,21 +251,34 @@ def _redo_refusal(conn, task: dict) -> str | None:
 def on_comment(ctx, payload) -> None:
     """Комментарий для доработки или причина спора; ожидание уже снято маршрутизатором. После `until` текст не
     комментарий (R54, R57): он уходит в диалог как обычный ввод (например, ответ на слот). Так же — если человек уже
-    не принципал задачи (R63) и если задача уже не `submitted` (R90: агент или таймер решили раньше — например,
-    демо-владелец отвечает на слот доработки, которую агент запросил, пока он писал комментарий)."""
+    не принципал задачи (R63). Задача уже не `submitted` (агент или таймер решили раньше): у человека есть диалог по
+    заданию — текст уходит в диалог (R90, R90a: демо-владелец отвечает на слот доработки); нет — прежний ответ
+    «Агент уже принял решение: …», кнопки карточки убираются."""
     payload = payload if isinstance(payload, dict) else {}
     task_id, decision, message_id = payload.get("task_id") or "", payload.get("decision"), payload.get("message_id")
     task_row, refusal = _authorize(ctx, task_id)
     if refusal or app.wait_expired(payload):          # R63: снятый принципал — как снятый диспетчер, обычный ввод
         dialog.on_input(ctx)
         return
-    if task_row.get("state") != "submitted":          # R90 (M2): решение уже принято, ждать комментарий нечего
-        dialog.on_input(ctx)
+    if task_row.get("state") != "submitted":          # R90/R90a: решение уже принято, ждать комментарий нечего
+        if _has_dialog(ctx):
+            dialog.on_input(ctx)
+        else:
+            _clear(ctx, message_id)
+            ctx.reply(_decided_text(ctx.conn, task_id))
         return
     if decision not in ("redo", "dispute"):
         ctx.reply(TEXT_STALE)
         return
     _decide(ctx, task_id, decision, ctx.ev.text, message_id, payload)
+
+
+def _has_dialog(ctx) -> bool:
+    """Есть ли у человека диалог по заданию (R90a): документ диалога про задачу или взятая (`accepted`) задача, с
+    которой `dialog.on_input` начнёт диалог."""
+    if (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("task_id"):
+        return True
+    return any(v["state"] == "accepted" for v in core.my_tasks(ctx.conn, ctx.executor["id"]))
 
 
 def _decide(ctx, task_id: str, decision: str, comment, message_id, payload=None) -> None:
@@ -328,6 +341,7 @@ def cmd_review(ctx) -> None:
                              app._clip(text))
         if photos:
             ctx.adapter.send_photos(ctx.ev.chat_id, photos)
+            notify.mark_album(ctx.conn, task_id, ctx.ev.chat_id, message_id)      # R90a: спор не повторит альбом
         shown += 1
     if not shown:
         ctx.reply(TEXT_NOTHING)

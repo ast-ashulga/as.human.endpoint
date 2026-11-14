@@ -358,9 +358,11 @@ def _show(ctx, dlg: dict, view: dict) -> None:
 
 def _begin(ctx, view: dict, header: str | None = None) -> None:
     """Новый диалог по задаче. Чужое ожидание текста (`await`) сохраняется (R57); снимается только ожидание причины
-    отказа («Другое») от этой же задачи. Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена»
-    (R63a): следующий текст уйдёт ему, а не в слот."""
+    отказа («Другое») от этой же задачи и ожидание комментария принципала по задаче, которая уже не `submitted`
+    (R90a). Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена» (R63a): следующий текст уйдёт
+    ему, а не в слот."""
     task_id = view["task_id"]
+    stale_comment = _stale_comment_wait(ctx)
     dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "prev": _previous_of(view),
            "live": []}
     with store.tx(ctx.conn):
@@ -370,10 +372,28 @@ def _begin(ctx, view: dict, header: str | None = None) -> None:
         if (isinstance(wait, dict) and wait.get("kind") == "abort_other"
                 and (wait.get("payload") or {}).get("task_id") == task_id):
             wait = None
+        if stale_comment and wait == stale_comment:          # R90a (3): решение по задаче уже принято
+            wait = None
         store.doc_put(ctx.conn, "dialog", ctx.executor["id"], {**dlg, "await": wait})
     ctx.reply(_intro(ctx, view, header))
     _show(ctx, dlg, view)
     _remind_wait(ctx, wait)
+
+
+def _stale_comment_wait(ctx) -> dict | None:
+    """Ожидание комментария принципала (`principal_comment`), чья задача уже не `submitted` (агент или таймер
+    решили раньше), — его при старте диалога снимаем молча, без напоминания (R90a). Иначе None."""
+    wait = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("await")
+    if not isinstance(wait, dict) or wait.get("kind") != "principal_comment":
+        return None
+    task_id = (wait.get("payload") or {}).get("task_id")
+    if not isinstance(task_id, str):
+        return None
+    try:
+        state = core.executor_view(ctx.conn, task_id)["state"]
+    except HepError:                                         # задачи не найти — не решаем за её владельца, ожидание живёт
+        return None
+    return wait if state != "submitted" else None
 
 
 def _remind_wait(ctx, wait) -> None:

@@ -323,7 +323,7 @@ def test_agent_decides_between_press_and_comment(env, bot):
     bot.press(PRINCIPAL, f"pr:{task['id']}:disp")
     core.review_task(conn, task_id=task["id"], decision="accept", actor="agent", actor_id="claude-code", cfg=cfg)
     bot.send_text(PRINCIPAL, "Спорю")
-    assert bot.last_text(PRINCIPAL) == "Сейчас у вас нет задания. /tasks"       # R90 (M2): текст — в диалог
+    assert bot.last_text(PRINCIPAL) == "Агент уже принял решение: принято"     # R90a (2): диалога нет
     assert state_of(conn, task["id"])["state"] == "settled"
 
 
@@ -706,18 +706,23 @@ def test_return_during_redo_gives_principal_new_card(env, bot, frozen_clock, how
     assert principal_cards(conn, task) == [] and undelivered(conn) == 0
 
 
-def test_text_after_agent_decision_goes_to_dialog(env, bot, monkeypatch):
-    """R90/M2: ожидание комментария по задаче, которая уже не `submitted`, — текст уходит в диалог, а не в отказ."""
+@pytest.mark.parametrize("how, expected", [("accept", "принято"), ("redo", "доработка")])
+def test_text_after_agent_decision_without_dialog_says_decided(env, bot, monkeypatch, how, expected):
+    """R90a (2): принципал не исполнитель, диалога по заданию нет — текст после «Доработать»/«Оспорить», когда
+    агент решил раньше, получает прежний ответ «Агент уже принял решение: …»; core не вызывается, кнопки карточки
+    убраны."""
     cfg, conn = env
     task = submitted(cfg, conn)
     deliver(bot, cfg, conn, task)
-    bot.press(PRINCIPAL, f"pr:{task['id']}:disp")
-    core.review_task(conn, task_id=task["id"], decision="accept", actor="agent", actor_id="claude-code", cfg=cfg)
+    mid = card_of(bot, task)["message_id"]
+    bot.press(PRINCIPAL, f"pr:{task['id']}:redo", message_id=mid)
+    core.review_task(conn, task_id=task["id"], decision=how, comment="Переснимите", actor="agent",
+                     actor_id="claude-code", cfg=cfg)
     calls = count_review_calls(monkeypatch)
-    bot.send_text(PRINCIPAL, "Спорю")
-    assert bot.last_text(PRINCIPAL) == "Сейчас у вас нет задания. /tasks"
+    bot.send_text(PRINCIPAL, "Фото тёмные")
+    assert bot.last_text(PRINCIPAL) == f"Агент уже принял решение: {expected}"
     assert calls == [] and not await_of(conn)
-    assert state_of(conn, task["id"])["state"] == "settled"
+    assert card_of(bot, task)["buttons"] is None
 
 
 def test_owner_slot_answer_after_agent_redo_is_not_swallowed(env, bot):
@@ -732,7 +737,45 @@ def test_owner_slot_answer_after_agent_redo_is_not_swallowed(env, bot):
                      actor_id="claude-code", cfg=cfg)
     bot.step()
     assert any(t.startswith("✏️ Заказчик просит доработать") for t in bot.texts(PRINCIPAL))
+    # R90a (3): ожидание комментария по задаче, которая уже не `submitted`, снято молча — без напоминания R63a
+    assert not any(t.startswith("Жду комментарий") for t in bot.texts(PRINCIPAL))
+    assert not await_of(conn)
     bot.send_text(PRINCIPAL, "ответ на слот")
     assert not any(t.startswith("Агент уже принял решение") for t in bot.texts(PRINCIPAL))
     assert bot.last_text(PRINCIPAL) == "Сейчас нужна геопозиция: нажмите кнопку „📍 Отправить геопозицию“"
     assert state_of(conn, task["id"])["state"] == "accepted" and not await_of(conn)
+
+
+def test_owner_comment_wait_with_dialog_goes_to_dialog(env, bot, monkeypatch):
+    """R90a (2): ожидание осталось (например, документ записан до T56), задача уже не `submitted`, у человека есть
+    диалог по заданию — текст уходит в диалог."""
+    cfg, conn = env
+    task = submitted(cfg, conn, executor_id=f"tg{PRINCIPAL}")
+    deliver(bot, cfg, conn, task)
+    core.review_task(conn, task_id=task["id"], decision="redo", comment="Переснимите", actor="agent",
+                     actor_id="claude-code", cfg=cfg)
+    bot.step()                                                         # диалог доработки начат
+    with store.tx(conn):
+        doc = store.doc_get(conn, "dialog", f"tg{PRINCIPAL}")
+        doc["await"] = {"kind": "principal_comment", "payload": {"task_id": task["id"], "decision": "redo",
+                                                                 "until": app.wait_until()}}
+        store.doc_put(conn, "dialog", f"tg{PRINCIPAL}", doc)
+    calls = count_review_calls(monkeypatch)
+    bot.send_text(PRINCIPAL, "ответ на слот")
+    assert bot.last_text(PRINCIPAL) == "Сейчас нужна геопозиция: нажмите кнопку „📍 Отправить геопозицию“"
+    assert calls == [] and not await_of(conn)
+
+
+def test_reminder_kept_for_comment_wait_of_submitted_task(env, bot):
+    """Ожидание комментария по другой, всё ещё `submitted` задаче — напоминание R63a при старте диалога остаётся."""
+    cfg, conn = env
+    mine = submitted(cfg, conn)
+    deliver(bot, cfg, conn, mine)
+    bot.press(PRINCIPAL, f"pr:{mine['id']}:redo")
+    work = make_task(conn, template_ref=WALK, state="accepted", executor_id=f"tg{PRINCIPAL}", cfg=cfg)
+    with store.tx(conn):                                              # доработка своей задачи стартует диалог
+        events.emit(conn, "task.redo", work, {"comment": "ещё раз"}, recipients=[f"tg{PRINCIPAL}"], cfg=cfg)
+    bot.step()
+    assert any(t.startswith("✏️ Заказчик просит доработать") for t in bot.texts(PRINCIPAL))
+    assert any(t.startswith("Жду комментарий") for t in bot.texts(PRINCIPAL))
+    assert await_of(conn)["kind"] == "principal_comment"
