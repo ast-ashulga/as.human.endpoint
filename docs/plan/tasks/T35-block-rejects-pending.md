@@ -8,8 +8,8 @@ status: in_progress
 model: sonnet
 advisor: false
 owner: sonnet-impl
-depends_on: [T33]
-files: [hep/core/dispatch.py, tests/test_dispatch_core.py]
+depends_on: [T33, T45, T48]
+files: [hep/core/dispatch.py, tests/test_dispatch_core.py, tests/test_dispatcher_bot.py]
 verify: pytest -q tests/test_dispatch_core.py
 ---
 

@@ -34,7 +34,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33 | sonnet-impl |
+| 🟨 | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33, T45, T48 | sonnet-impl |
 
 ## 🟪 На ревью (0)
 
@@ -89,7 +89,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T32 | [Каталог шаблонов — find_templates, get_template, статистика](tasks/T32-catalog.md) | sonnet | T13 | sonnet-impl |
 | ✅ | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | ✅ | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
-| 🟨 | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33 | sonnet-impl |
+| 🟨 | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33, T45, T48 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
@@ -249,6 +249,8 @@ flowchart LR
   T24 --> T33
   T31 --> T34
   T33 --> T35
+  T45 --> T35
+  T48 --> T35
   T11 --> T40
   T13 --> T40
   T11 --> T41
