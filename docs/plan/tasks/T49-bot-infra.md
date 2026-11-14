@@ -4,7 +4,7 @@ title: После прогона — бот: правка сообщений, м
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
