@@ -4,7 +4,7 @@ title: Модерация — стоп-лист и очистка подстан
 wave: 2
 stage: 4
 lane: templates
-status: review
+status: done
 model: haiku
 advisor: false
 owner: haiku-impl
