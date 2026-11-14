@@ -81,7 +81,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T25 | [События — получатели для всех видов](tasks/T25-events.md) | sonnet | T13 | sonnet-impl |
 | ✅ | T26 | [Представления — задача для агента, список, задание для исполнителя, фото](tasks/T26-views.md) | sonnet | T13, T20 | sonnet-impl |
 | ✅ | T27 | [Финальная волна — ядро: адресат-диспетчер, hide, work_by, порядок проверок, история](tasks/T27-fix-core.md) | opus + advisor | T21, T22, T23, T24, T26 | opus-impl |
-| ✅ | T29 | [Финальная волна — документы: расхождения с кодом, перенос решений R22–R61](tasks/T29-docs-wave2.md) | sonnet | T46 | sonnet-impl |
+| ✅ | T29 | [Финальная волна — документы: расхождения с кодом, перенос решений R22–R63a](tasks/T29-docs-wave2.md) | sonnet | T46 | sonnet-impl |
 | ✅ | T30 | [Черновики — описание на месте → приватный черновик](tasks/T30-drafts.md) | sonnet + advisor | T04, T31 | sonnet-impl |
 | ✅ | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | haiku-impl |
 | ✅ | T32 | [Каталог шаблонов — find_templates, get_template, статистика](tasks/T32-catalog.md) | sonnet | T13 | sonnet-impl |
