@@ -4,7 +4,7 @@ title: Финальная волна — документы: расхожден�
 wave: 2
 stage: 5
 lane: docs
-status: in_progress
+status: review
 model: sonnet
 advisor: false
 owner: sonnet-impl
