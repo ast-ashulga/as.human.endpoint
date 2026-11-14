@@ -74,9 +74,10 @@ examples/                ← mcp.json для Cursor, плейбук агента
 - JSON в базе: `json.dumps(obj, ensure_ascii=False, sort_keys=True)`.
 - **Транзакции.** Публичные функции `hep.core.*` и `hep.core.dispatch.*` сами открывают транзакцию: `with store.tx(conn): …`. Функции нижнего уровня (`store.*` кроме `tx`, `templates.*`, `drafts.*`, `haatpay.*`, `core.events.emit`, `core._task.*`) **не** открывают транзакцию и ожидают, что вызваны внутри неё. Вложенный `store.tx` внутри открытой транзакции не открывает новую (счётчик глубины): **савепойнтов нет**, поэтому в коде ядра и бота нельзя ловить и глотать исключение из вложенного вызова ядра внутри внешней транзакции и продолжать — записи вложенного вызова уйдут в коммит (R11).
 - **Нижний уровень вне транзакции — `RuntimeError`.** `_task.save`, `_task.transition`, `_task.finish_payout`, `_task.finish_refund`, `events.emit`, `mandate.reserve/settle/release` и все `haatpay.*` бросают `RuntimeError`, если соединение не в `store.tx` (R14, R16): это ошибка программиста, а не `HepError`. Вызывающий (ядро) и тесты оборачивают вызовы в `with store.tx(conn):`.
-- Ленивые таймеры: любая публичная функция ядра, которая читает или меняет конкретную задачу, сначала вызывает `timers.apply_due(conn, task_id)` внутри своей транзакции.
+- Ленивые таймеры: любая публичная функция ядра, которая читает или меняет конкретную задачу, вызывает `timers.apply_due(conn, task_id)` внутри своей транзакции, но **только после** проверки, что задача принадлежит вызывающему (мандат агента, роль принципала или диспетчера): чужой или неизвестный `task_id` → `task_not_found` / `forbidden` без побочных эффектов (R45, R46c).
 - Граница доверия: `hep.core.dispatch` импортируют только модули `hep/bot/`. В `hep/cli/` и `hep/mcp_tools/` его импорт запрещён; тест `tests/test_trust_boundary.py` (T01) проверяет это по исходникам.
 - Тексты бота — по-русски, сообщения отправляются **без** `parse_mode`: подстановки из `input` всегда простой текст.
+- **Тесты.** В тестах, где смешиваются `tests/helpers.make_draft` и настоящие `drafts`/`resolve_inline`, `ref` берут из возвращённой записи, а не сверяют по slug: `make_draft` не транслитерирует (R33). Тесты, которые идут через возврат или спор и проверяют доставку `task.refunded`/`task.disputed` диспетчерам, вызывают `tests.helpers.hep_env(monkeypatch, cfg)`: `emit` с `cfg=None` читает окружение и `.env`, и без этого результат зависит от файла разработчика (R44). Тест этапа 1, закрепляющий поведение заглушки, убирает отдельный служебный коммит, а не карточка волны: если такой тест падает от нового поведения, это `ЗАБЛОКИРОВАНО`, а не правка чужого файла (R22).
 
 ## 3. Настройки, ошибки, часы (T01 пишет дословно)
 
@@ -455,7 +456,11 @@ def audit(conn) -> dict
 
 // doc(kind='dialog', id='tg123456') — прогресс диалога, переживает перезапуск бота
 {"task_id": "tsk_…", "phase": "slots" | "summary", "index": 0, "answers": {}, "scratch": {},
- "await": null | {"kind": "abort_other", "payload": {…}}}
+ "await": null | {"kind": "abort_other" | "principal_comment" | "reject_reason",
+                  "payload": {"task_id": "tsk_…", "until": "<ISO, clock.now() + 10 мин>", …}}}
+// `abort_other` — причина «Другое» при отказе исполнителя (executor), `principal_comment` — комментарий принципала
+// к «Доработать»/«Оспорить» (principal), `reject_reason` — причина отклонения черновика (dispatcher).
+// Одно ожидание на человека; правила сроков и сброса — «Ожидания текста» в разделе 9 (R53, R54, R57).
 ```
 
 Псевдоним: `'human-' + sha256(meta['alias_salt'] + id)[:6]`; соль создаёт `store.connect` при первом запуске.
@@ -541,7 +546,7 @@ def sla_total(sla) -> timedelta
 def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, parent_task=None,
           mandate_id=None, idempotency_key=None, cfg=None) -> dict          # create.py
 def get_task(conn, *, agent_id, task_id, mandate_id=None) -> dict          # views.py (вид для агента)
-def list_tasks(conn, *, agent_id, mandate_id=None, state=None, template=None, limit=20) -> list[dict]
+def list_tasks(conn, *, agent_id, mandate_id=None, state=None, template=None, limit=20) -> list[dict]   # R27/R42: limit ≤ views.LIST_LIMIT_MAX (200)
 def review_task(conn, *, task_id, decision, comment=None, actor="agent", actor_id, mandate_id=None, cfg=None) -> dict   # review.py
 def cancel_task(conn, *, agent_id, task_id, reason, mandate_id=None) -> dict                     # lifecycle.py
 def get_mandate(conn, *, agent_id, mandate_id=None) -> dict                                      # mandate.py
@@ -567,11 +572,11 @@ def sweep(conn, cfg=None) -> int                                           # tim
 
 **Уточнения по реализации T14 (этап 1).**
 
-- `human()`: `idempotency_key` не передан → ядро само генерирует `uuid.uuid4().hex` (колонка `task.idempotency_key` `NOT NULL`, а MCP-аргумент необязателен; R3). Область идемпотентности — мандат `(mandate_id, idempotency_key)`, не агент. Ключ оплаты ХаатПэй — `pay:<task_id>` (не `task:<id>`; R14). Порядок: проверка конверта (типы) → одна `store.tx`: `mandate.load_checked` → идемпотентность → шаблон → `mandate.check_template` → `input_schema` → `slots.render` → награда → `route_to` → `parent_task` → `mandate.check_budget` → `haatpay.create_payment` → строка `task` → `mandate.reserve` → `events.emit('task.offered')`. **Шаг `moderation.check_rendered` (стоп-лист) в `human()` пока не вызывается** (заглушка T31 бросает `NotImplementedError`): его добавляют T21/T31, пока же `input_rejected` не выдаётся. Шаблон не в статусе `verified` и описание на месте — `not_implemented`/`bad_template` до T21/T23.
+- `human()`: `idempotency_key` не передан → ядро само генерирует `uuid.uuid4().hex` (колонка `task.idempotency_key` `NOT NULL`, а MCP-аргумент необязателен; R3). Область идемпотентности — мандат `(mandate_id, idempotency_key)`, не агент. Ключ оплаты ХаатПэй — `pay:<task_id>` (не `task:<id>`; R14). Порядок: проверка конверта (типы) → одна `store.tx`: `mandate.load_checked` → идемпотентность → шаблон → `mandate.check_template` → `input_schema` → `slots.render` → награда → `route_to` → `parent_task` → `mandate.check_budget` → `haatpay.create_payment` → строка `task` → `mandate.reserve` → `events.emit('task.offered')`. Шаг `moderation.check_rendered` (стоп-лист по отрендеренному тексту) в `human()` вызывается (T21): нарушение → `input_rejected`. Шаблон-черновик и описание на месте поддерживаются (T21/T30/T23): чужой или недоступный — `template_not_found`, `blocked` — `template_blocked`, `deprecated` — `template_deprecated`; `not_implemented` остаётся только у `add_template`/`fork_template`.
 - `cancel_task` допустима и из `pending` (`protocol.md` старше карточки T14); повторная отмена уже отменённой задачи идемпотентна, другое закрытое или сданное состояние → `too_late`.
 - `executor_view(conn, task_id)` и `views.view_for_executor` **не делают авторизации** (R19): они только собирают вид. Бот показывает текст задания только исполнителю, которому оно предложено (`available_tasks` / `eligible_executors`) или которому оно принадлежит (`my_tasks`); «Взять» обязан идти через `core.take` (он проверяет навыки, `route_to`, занятость) и не рендерит детали недоступному. Функции без `cfg` (`get_task`, `cancel_task`, `executor_view`) читают `HEP_*` из окружения.
-- `get_task`/`cancel_task` проходят `mandate.load_checked`, поэтому отозванный или истёкший мандат пока блокирует и их; T20/T22 пересматривают это (закрытие и чтение открытых задач не должны зависеть от статуса мандата). `available_tasks` открывает write-транзакцию и стоит O(задач × исполнителей) — для прототипа допустимо.
-- Имена исполнителей наружу — только псевдонимом (`history.actor` пишется псевдонимом; `agent_view` подменяет любой `actor` вида `tg<цифры>`).
+- `get_task`/`list_tasks`/`cancel_task` проходят `mandate.load_owned` (R23), а не `load_checked`: отозванный или истёкший мандат не мешает читать и закрывать открытые задачи. `available_tasks` открывает write-транзакцию и стоит O(задач × исполнителей) — для прототипа допустимо.
+- Имена исполнителей наружу — только псевдонимом. В базе `history.actor` пишется как есть: агент — `agent_id`, принципал — `principal`, таймеры — `система` / `auto`, исполнитель — свой псевдоним, диспетчер — сырой `tg<id>` (`dispatch.py`, `review.resolve`; на нём держится R56, поэтому его не заменяют в базе). `views._history` (вид для агента) на всякий случай подменяет `tg<цифры>` псевдонимом, а действия диспетчера показывает как `диспетчер` (R61). `decided_by` — `agent | principal | auto | dispatcher`; `dispatcher` ставится и при решении спора в пользу исполнителя (`settled`), и в пользу заказчика (`refunded`, R61).
 
 `hep/core/dispatch.py` (**не** реэкспортируется фасадом):
 
@@ -592,6 +597,43 @@ def describe_template(conn, ref, *, dispatcher_id, cfg=None) -> dict       # R31
 def resolve_dispute(conn, *, task_id, winner, note=None, dispatcher_id, cfg=None) -> dict   # winner: 'executor' | 'caller'
 ```
 
+### Правила ядра волн 2 и финальной (R22–R61)
+
+Решения оркестратора и владельца, действующие для кода `hep/core`. Номер в скобках — в [rulings.md](rulings.md).
+
+**Мандат и доступ.**
+- Чтение и закрытие — `mandate.load_owned` (R23): `get_task`, `list_tasks`, `cancel_task`; `review_task(actor='agent')` тоже (R24): принять, вернуть или оспорить уже сданную работу можно и при отозванном или истёкшем мандате. Создание задачи — `load_checked`.
+- `timers.apply_due` — только после проверки принадлежности задачи (R45); для `review_task` принципала — после проверки `forbidden`, затем задача перечитывается (R46c, M3).
+- `get_mandate(conn, *, agent_id, mandate_id=None)` — только ключевые аргументы (R30).
+- Имя агента консоли — `cfg.agent_id` или `'console'` (R51); код выхода `audit` = 1 при `ok: false`.
+
+**Создание задачи (`human`).**
+- `lenient` для геопозиции берётся из снимка условий (`terms.lenient`; в боте — `task['lenient']` из `executor_view`), а не из `cfg.geo_lenient` (R25). Снимок ставит только создание: `True` лишь при L1 и включённом флаге, при этом `terms.evidence` сразу `L0`.
+- Описание на месте: `drafts.resolve_inline` возвращает дубль в любом статусе, кроме `blocked`, как `(rec, False)`, в том числе `deprecated`; `core.create` применяет к нему ту же проверку годности для новой задачи, что и к ссылке: `deprecated` → `template_deprecated` с преемником (R49).
+- Получатели `task.offered` и проверка навыков — по снимку `terms.skills`, запасной путь — `assessed.skills` (R34).
+- «Адресат `route_to` — диспетчер» решает одна функция `executors.route_is_dispatcher(conn, route_to, cfg) -> bool`: `target = find_by_handle(route_to)`; `(target and is_dispatcher(target, cfg)) or handle_is_dispatcher(route_to, cfg)`. Её используют `create.py` (`offered` против `pending`) и `views._draft_to_dispatcher` (R58, M4): иначе задача, адресованная по `tg<id>` диспетчера, ушла бы в `pending`, а после «Взять» всё равно считалась проверенной диспетчером.
+- Цели карточки T27 (не отдельные решения): `allow_drafts` проверяется до `drafts.resolve_inline` (описание на месте без права на черновики → `drafts_denied`, черновик не создаётся); `route_to` неверного формата (не `@username` и не `tg<цифры>`) → `bad_input` в проверке конверта.
+
+**Жизненный цикл.**
+- `take` при несовпадении адресата `route_to` → `forbidden`; порядок проверок — как в коде этапа 1: навыки раньше `route_to` (R26).
+- `hide` адресатом `route_to` закрывает задачу через `expire(..., recipients=[])`: адресат уже получил «Скрыто», «срок вышел» ему не шлётся (R59, M2). Не адресат попадает в `excluded`, задача остаётся.
+- Закрытие по `expired` после того, как задачу уже брали (лимит переназначений, адресная задача, abort/timeout), передаёт `recipients=[]`: исполнитель уже получил `task.timeout` или ответ на abort (R46a). Для этого `_task.finish_refund` принимает `recipients` (R48).
+- Таймаут по `work_by` без `ever_submitted` закрывает задачу сразу как `expired` с исходом `closed`: без `requeue` и без мёртвого `task.offered`; `task.timeout` исполнителю — `outcome: 'closed'` (R60). С `ever_submitted` — по-прежнему «вернуть в `submitted`, `review_by` заново»; `complete_by` до `work_by` — как abort.
+- `timers.apply_due` вызывает `review.auto_settle` для `accepted` с `ever_submitted` только при `now >= deadline_at` (R46b).
+- `timers.sweep` обрабатывает каждую задачу в своей транзакции; исключение по одной задаче логируется (`log.exception` с `task_id`) и обход идёт дальше, откат только этой задачи (R55). `apply_due` исключения пропускает. Цель T27: `sweep`, вызванный внутри транзакции, → `RuntimeError`; при исчерпании `_MAX_STEPS` — предупреждение в логе.
+- Комментарий доработки (`review_task` с `decision='redo'`, агент или принципал) хранится как `extra.last_comment` (перезаписывается при каждом redo); `executor_view.redo_comment` читает его оттуда (R43).
+
+**Виды.**
+- `executor_view` только дополняется полями (`redo_comment`, `is_draft`, `draft_to_dispatcher`, `executor_alias`); `agent_id` в него **не** входит: исполнитель не видит, какой агент заказал задачу (R41; R29 в части `agent_id` отменено). Боту принципала `agent_id` дают `hep.core._task.load(conn, task_id)` (R41a), не документ задачи.
+- Вид для агента: `history.actor` диспетчера — `диспетчер`; `decided_by` — `agent | principal | auto | dispatcher`, `dispatcher` и после спора в пользу заказчика (`refunded`) (R61, M5). Сырой `tg<id>` остаётся в базе: R56 сравнивает с ним получателя.
+- `list_tasks`: ядро принимает `limit` до `views.LIST_LIMIT_MAX = 200` (по умолчанию 20; консоль этапа 1 вызывает с 200). Агенту `limit` 1..100: границу проверяет MCP-слой (`bad_input`), `state` — строка или список, краткий вид (R27, R42). Примечание финального ревью: комментарий у `LIST_LIMIT_MAX` обещает перевести консоль на 100 (T51), но `hep/cli/commands/tasks.py` по-прежнему передаёт 200; граница остаётся 200.
+
+**Граница доверия.** Каждая функция `hep/core/dispatch.py` (включая чтение: `list_*`, `describe_template`) принимает ключевой `dispatcher_id` и `cfg=None` и первой проверяет `executors.is_dispatcher` → иначе `forbidden`, до любого чтения и записи (R50). `describe_template(conn, ref, *, dispatcher_id, cfg=None)` видит приватный черновик любого принципала и зовёт `templates.describe` с `principal_id` владельца записи (R31).
+
+**Открытые вопросы (не решения; нужны решения владельца).**
+- M6: при решении спора в пользу исполнителя (`task.settled`, `decided_by: dispatcher`) остальные диспетчеры не получают «Спор закрыт» (`render_refunded` шлёт его при решении в пользу заказчика). Их кнопки спора остаются живыми; нажатие отвечает «Спор уже решён». Решение меняет таблицу получателей событий.
+- M7: `dispatch.block_template` не отклоняет открытые `pending`-задачи этого черновика: одобрить их нельзя (`template_blocked`), деньги остаются зарезервированными до `deadline_at`. Варианты: отклонять их при блокировке (`finish_refund(to='rejected')`) или показывать в `/pending` как заблокированные с одной кнопкой «Отклонить».
+
 ### События — `core/events.py`
 
 ```python
@@ -605,15 +647,15 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `kind` | `data` | Получатели |
 | --- | --- | --- |
 | `task.pending` | `{}` | диспетчеры |
-| `task.offered` | `{}` | подходящие исполнители: есть навыки шаблона (у диспетчера все), совпадает `route_to` (если задан), не в `excluded`, нет задачи в `accepted` |
+| `task.offered` | `{}` | подходящие исполнители (навыки — по снимку `terms.skills`, запасной путь `assessed.skills`; R34): есть навыки шаблона (у диспетчера все), совпадает `route_to` (если задан), не в `excluded`, нет задачи в `accepted` |
 | `task.submitted` | `{}` | принципал, если `principal_recipient` не `None` |
 | `task.redo` | `{comment, by}` | исполнитель задачи |
 | `task.settled` | `{net, fee, decided_by}` | исполнитель задачи |
 | `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
-| `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`) | исполнитель, у которого вышел срок |
-| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
+| `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`; по `work_by` без сдачи всегда `closed`, R60) | исполнитель, у которого вышел срок |
+| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40). Явные `recipients=[]`: адресат нажал «Скрыть» (R59), задача закрыта после abort/timeout исполнителя, уже получившего своё уведомление (R46a) |
 | `task.disputed` | `{reason, by}` | исполнитель и диспетчеры |
-| `task.refunded` | `{}` | исполнитель и диспетчеры |
+| `task.refunded` | `{}` | исполнитель и диспетчеры, кроме того, кто сам решил спор (последний `history.actor` = получатель; он уже получил подтверждение от бота; R56) |
 | `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |
 | `template.created` | `{ref, agent_id}` | диспетчеры |
 | `pay.*` | объект ХаатПэй | никому |
@@ -671,7 +713,9 @@ class Ctx:
     executor: dict; is_dispatcher: bool
     ev: Incoming
     def reply(self, text, buttons=None) -> int
-    def expect_text(self, kind: str, payload: dict) -> None    # следующий InText этого чата уйдёт обработчику @awaiting(kind)
+    def expect_text(self, kind: str, payload: dict) -> None    # следующий InText этого чата уйдёт обработчику @awaiting(kind); payload обязан содержать until (R54, R57)
+
+def drop_wait(ctx, kind: str | None = None, task_id: str | None = None) -> bool   # R57: снять текущее ожидание, если оно совпадает по виду/задаче; True — если что-то снято
 
 def command(name: str, role: str = "any")      # role: any | principal | dispatcher; чужая роль → «Команда недоступна»
 def callback(prefix: str)                      # InButton с data 'prefix:…'; роль НЕ проверяется (см. ниже)
@@ -689,7 +733,8 @@ class Bot:
     def __init__(self, adapter, cfg, conn=None): ...
     def step(self, poll_timeout: int = 25) -> None:
         """poll → для каждого входящего: register_executor; await → @awaiting; InButton → @callback;
-        '/cmd' → @command; иначе → dialog.on_input. Затем core.sweep, затем notify.deliver_pending.
+        '/cmd' → @command (перед обработкой `drop_wait`); иначе → dialog.on_input. Просроченное ожидание (`until` прошёл)
+        снимается, а текст уходит в dialog.on_input (R54, R57). Затем core.sweep, затем notify.deliver_pending.
         Исключение в обработчике логируется и не роняет цикл."""
     def run_forever(self) -> None
 HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "hep.bot.dispatcher", "hep.bot.notify"]
@@ -702,17 +747,36 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 | Префикс | Данные | Владелец |
 | --- | --- | --- |
 | `take`, `hide` | `take:<task_id>` | executor (T12) |
-| `my` | `my:<task_id>` — «▶️ Продолжить» | executor (T43) |
-| `abort`, `abr` | `abort:<task_id>`, `abr:<task_id>:<0-3>` — причина | executor (T43) |
+| `my` | `my:<task_id>` — «▶️ Продолжить»; при активном диалоге другого задания — «Сначала завершите текущее задание или откажитесь: /my», второй диалог не запускается (R54) | executor (T43) |
+| `abort`, `abr` | `abort:<task_id>`, `abr:<task_id>:<0-3>` — причина; `abr:<task_id>:x` — «✖️ Отмена» под вопросом «Другое» | executor (T43) |
 | `ch` | `ch:<task_id>:<slot_idx>:<option_idx>` | slot_ui/choice (T11); регистрирует dialog |
 | `ck` | `ck:<task_id>:<slot_idx>:<item_idx>:<y\|n>` | slot_ui/checklist (T42); регистрирует dialog |
 | `ph` | `ph:<task_id>:<slot_idx>:done\|skip` | slot_ui/photo (T40); регистрирует dialog |
 | `sk` | `sk:<task_id>:<slot_idx>` — «⏭ Пропустить» | dialog (T11) |
 | `sub`, `rst` | `sub:<task_id>`, `rst:<task_id>` — «📤 Сдать», «↩️ Заново» | dialog (T11) |
-| `pr` | `pr:<task_id>:acc\|redo\|disp` | principal (T44) |
-| `dp` | `dp:<task_id>:ok\|no` | dispatcher (T45) |
+| `pr` | `pr:<task_id>:acc\|redo\|disp`; `pr:<task_id>:cancel` — «✖️ Отмена» под запросом комментария | principal (T44) |
+| `dp` | `dp:<task_id>:ok\|no`; `dp:<task_id>:cx` — «✖️ Отмена» под запросом причины отклонения | dispatcher (T45) |
 | `dr` | `dr:<task_id>:executor\|caller` | dispatcher (T45) |
 | `tv` | `tv:<ref>` — «Посмотреть» | dispatcher (T45) |
+
+### Правила бота волн 2 и финальной (R32, R38–R39, R47, R53–R57)
+
+**Ожидания текста — единый механизм (R53, R54, R57).** Три вида: `abort_other` (причина «Другое», executor), `principal_comment` (комментарий к «Доработать»/«Оспорить», principal), `reject_reason` (причина отклонения черновика, dispatcher); документ `dialog` хранит одно ожидание на человека (`await`, раздел 8).
+1. У каждого запроса есть кнопка «✖️ Отмена», `payload.until = clock.now() + 10 мин` (ISO; сравнение по `clock.now()`), одинаково у всех трёх видов.
+2. Текст после `until` не считается ответом: ожидание снимается, текст уходит в `dialog.on_input(ctx)` (чтобы не потерять ответ на слот) — в том числе в `principal.py`. Снятая роль диспетчера посреди ожидания: текст тоже идёт в `dialog.on_input`, а не «Действие недоступно».
+3. `dialog._begin` и любой старт или рестарт диалога (`start`, `start_redo`, `resume`) **сохраняют** чужое ожидание, как `_save`/`_forget`; сбрасывается только `abort_other` той же задачи, что стартует. Так доставленное уведомление `task.redo` не стирает комментарий принципала, начатый по другой кнопке.
+4. `app.drop_wait` — единственный способ снять ожидание. Его зовут все «✖️ Отмена» (principal/executor/dispatcher), `/start` и любая другая команда перед своей обработкой. «Отменено» отвечаем только если ожидание действительно снято, иначе «Кнопка устарела».
+5. `ctx.expect_text` из любого модуля заменяет ожидание целиком; поэтому «Отмена» под чужим запросом не оставляет живым чужое ожидание: она идёт через `drop_wait` с видом и задачей запроса.
+
+**Диалог.**
+- Сводка «Проверьте ответы» показывает `one_line(prompt, 40)` слота (имя слота — если `prompt` пуст); номер шага — «Шаг k. » без знаменателя (условные слоты не дают прыжков `[1/1]` → `[2/2]`). Префикс формирует только `slot_ui.header(task, idx)`; слот-модули зовут `header`, сами номер не пишут, их тесты текст префикса не проверяют (R38, R39).
+- `dialog._slot_button` принимает кнопки слота из 3–5 частей (`ck:<task>:<idx>:<item>:y|n` — пять) (R47).
+- Очистка диалога после `abort` (T43) и при `task.cancelled`/`timeout`/`expired` (T46) делается в собственной `store.tx`: `store.doc_get('dialog', executor_id)`, и если его `task_id` совпадает с задачей события — удалить или сбросить через `store.doc_put`; сам `hep/bot/dialog.py` для этого не меняют (R32).
+
+**Уведомления.**
+- `task.redo`: сообщение исполнителю идёт через `ctx.reply` до сообщений `dialog.start_redo`; повтор доставки может повторить уведомление (R56). Цель T48: при доставке задача должна быть `accepted` у этого получателя, иначе `[]`; диспетчерская часть `task.disputed` — только если задача ещё `disputed`.
+- `task.refunded` «Спор закрыт» не шлётся тому диспетчеру, который сам решил спор (последний `history.actor` = получатель), остальным шлётся (R56). Для решения в пользу исполнителя такого сообщения нет — открытый вопрос M6 (раздел 8).
+- `task.cancelled`/`task.expired` по невзятой задаче получают только те, кому `task.offered` доставлен (R35, R40); текст «⛔ Предложение „<title>“ отменено» / «закрыто: срок вышел»; кнопки старого предложения не убираются (кнопка отвечает «Задание уже недоступно»). Для адресата, нажавшего «Скрыть», получателей нет (R59).
 
 ### Слот в боте — `hep/bot/slot_ui/<type>.py`
 
@@ -720,14 +784,14 @@ HANDLER_MODULES = ["hep.bot.executor", "hep.bot.dialog", "hep.bot.principal", "h
 TYPE = "photo"
 BUTTON_PREFIX = "ph"      # необязательно: префикс callback_data кнопок слота ('ch' — choice, 'ck' — checklist, 'ph' — photo)
 def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None
-    """Показать prompt с номером [k/n] и кнопками. state — dialog['scratch'] этого слота (можно менять)."""
+    """Показать prompt с префиксом шага `header(task, idx)` («Шаг k. ») и кнопками. state — dialog['scratch'] этого слота (можно менять)."""
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]
     """('stay', None) — ждём дальше (ответ человеку отправлен); ('done', value) — значение в форме result;
     ('skip', None) — пропуск необязательного. Неподходящий ввод → подсказка и ('stay', None)."""
 def summary(slot: dict, value) -> str          # '3 фото', '✅ ❌ ✅', 'merged', начало текста…
 ```
 
-**Экспорт модуля слота (контракт для T40–T42).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary` и, если у слота есть свои кнопки, необязательный `BUTTON_PREFIX`. **Модуль не регистрирует `@callback` для своего префикса**: это делает `dialog.py` (при загрузке слот-модулей `callback(BUTTON_PREFIX)`), иначе будет `ValueError: callback уже зарегистрирован`. Движок сам проверяет задание, фазу, индекс и тип слота, отсеивает устаревшие и чужие кнопки («Это уже неактуально») и передаёт нажатие в `handle(..., ev=InButton)`. Формат кнопки — `<prefix>:<task_id>:<slot_idx>[:…]`, `slot_idx` — номер среди активных слотов (`dialog['index']`). Значение проверяет движок (`slots.check_value`), поэтому модуль возвращает `('done', значение)` как есть и сам шлёт только подсказки о неверном типе ввода. Помощники в `slot_ui/__init__.py`: `header(task, idx)` («[k/n] »), `skip_row(task, idx)` (кнопка `sk:<task_id>:<idx>` для любого необязательного слота), `one_line(text, limit)`. Кнопки `sk`, `sub`, `rst` и `ch` регистрирует `dialog.py` (R7).
+**Экспорт модуля слота (контракт для T40–T42).** Модуль экспортирует `TYPE`, `ask`, `handle`, `summary` и, если у слота есть свои кнопки, необязательный `BUTTON_PREFIX`. **Модуль не регистрирует `@callback` для своего префикса**: это делает `dialog.py` (при загрузке слот-модулей `callback(BUTTON_PREFIX)`), иначе будет `ValueError: callback уже зарегистрирован`. Движок сам проверяет задание, фазу, индекс и тип слота, отсеивает устаревшие и чужие кнопки («Это уже неактуально») и передаёт нажатие в `handle(..., ev=InButton)`. Формат кнопки — `<prefix>:<task_id>:<slot_idx>[:…]`, `slot_idx` — номер среди активных слотов (`dialog['index']`). Значение проверяет движок (`slots.check_value`), поэтому модуль возвращает `('done', значение)` как есть и сам шлёт только подсказки о неверном типе ввода. Помощники в `slot_ui/__init__.py`: `header(task, idx)` («Шаг k. », без знаменателя; R38, R39), `skip_row(task, idx)` (кнопка `sk:<task_id>:<idx>` для любого необязательного слота), `one_line(text, limit)`. Кнопки `sk`, `sub`, `rst` и `ch` регистрирует `dialog.py` (R7).
 
 `dialog.py` (T11): `start(ctx, task_id)`, `start_redo(ctx, task_id, comment)`, `on_input(ctx)`, `resume(ctx)`, реестр `SLOT_UI = {type: module}`; `on_input` проверяет значение ещё раз через `slots.check_value` перед записью в `answers`. Каждый ввод и кнопка перепроверяют задачу через `core.my_tasks` (только свои, R19).
 
@@ -753,7 +817,9 @@ TOOLS: list[Tool]                     # __init__.py собирает из human,
 
 `Tool`, `ToolCtx`, `ToolResult` и `TOOLS` живут в `hep/mcp_tools/__init__.py`; модули-инструменты импортируют их оттуда (R6).
 
-`mcp_server.py`: низкоуровневый `mcp.server.lowlevel.Server("humanendpoint", instructions=INSTRUCTIONS)` (`mcp>=2`: обработчики передаются в конструктор — `on_list_tools=`, `on_call_tool=`; R20); `list_tools` → `TOOLS`; `call_tool` → handler в отдельном потоке (`anyio.to_thread`) со своим соединением; неизвестные аргументы инструмента (в т. ч. `wait_seconds`, `include_photos` до T50) и неизвестное имя инструмента → `bad_input` (результат `isError`, не протокольная ошибка); `template` разбирает `mcp_tools.common.parse_template`: объект как есть, строка с `{` после пробелов — `json.loads`, иная строка — ссылка; `HepError` → `CallToolResult(isError=True, content=[TextContent(json)])`; успех → `TextContent(json)` + `ImageContent` на каждую картинку. `agent_id = cfg.agent_id or 'mcp-agent'`.
+`mcp_server.py`: низкоуровневый `mcp.server.lowlevel.Server("humanendpoint", instructions=INSTRUCTIONS)` (`mcp>=2`: обработчики передаются в конструктор — `on_list_tools=`, `on_call_tool=`; R20); `list_tools` → `TOOLS`; `call_tool` → handler в отдельном потоке (`anyio.to_thread`) со своим соединением; неизвестные аргументы инструмента и неизвестное имя инструмента → `bad_input` (результат `isError`, не протокольная ошибка); `template` разбирает `mcp_tools.common.parse_template`: объект как есть, строка с `{` после пробелов — `json.loads`, иная строка — ссылка; строка, которая после пробелов начинается с `"{` или `"\"{` (двойная сериализация) → `bad_input` с подсказкой «template похоже закодирован в JSON дважды: передайте объект или строку JSON один раз» (R36); `HepError` → `CallToolResult(isError=True, content=[TextContent(json)])`; успех → `TextContent(json)` + `ImageContent` на каждую картинку. `agent_id = cfg.agent_id or 'mcp-agent'`.
+
+**Правила MCP-слоя (R27, R36, R37, R42, R52).** `get_task` с `wait_seconds` (0–55) держит запрос и просыпается при смене `state` **или** `updated_at` (опрос раз в секунду, одиночный SELECT без транзакции), `include_photos` отдаёт настоящие фото через `core.task_photos` (до 12). `list_tasks`: `limit` 1..100 (по умолчанию 20), вне диапазона → `bad_input`; ядро принимает до 200 (R42). Списки в ответах — объект с ключом: `{"templates": [...]}`, `{"tasks": [...]}`; `find_templates.limit` вне 1..100 каталог зажимает. Инструмент `human` имеет `additionalProperties: false` в схеме. В наборе инструментов нет инструментов диспетчера (проверка «нет таких», а не «ровно четыре»).
 
 ### Консоль — `hep/cli/`
 
