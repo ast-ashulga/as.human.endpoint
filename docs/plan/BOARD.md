@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ████████████░░░░░░░░ 30/51 (59%)
+**Всего:** ████████████░░░░░░░░ 31/51 (61%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,13 +12,15 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) | `██████████████░░░░░░ 15/21 (71%)` |
+| Волна 2 — углубление (этапы 2–5) | `███████████████░░░░░ 16/21 (76%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
-## 🟦 Готовы к старту (0)
+## 🟦 Готовы к старту (1)
 
-—
+| | id | Задача | Модель | Зависит от | Исполнитель |
+| --- | --- | --- | --- | --- | --- |
+| 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
 
 ## 🟨 В работе (3)
 
@@ -28,12 +30,11 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟨 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
 | 🟨 | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | sonnet-impl |
 
-## 🟪 На ревью (2)
+## 🟪 На ревью (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
 | 🟪 | T43 | [Бот — команды исполнителя /tasks /my /wallet /abort с причиной](tasks/T43-executor-commands.md) | sonnet | T12, T23, T26 | sonnet-impl |
-| 🟪 | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
 
@@ -89,7 +90,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟨 | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | sonnet-impl |
 | ⬜ | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | — |
 | ✅ | T47 | [Бот — UX диалога (подписи в сводке, номер шага без знаменателя)](tasks/T47-dialog-ux.md) | haiku | T11, T13 | haiku-impl |
-| 🟪 | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
+| ✅ | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
 | ✅ | T51 | [Консоль — seed-walks, просмотр, review, cancel, wallet, mandate, audit](tasks/T51-cli-full.md) | haiku | T07, T20, T26, T32 | haiku-impl |
 
 ### Волна 3 — приёмочные тесты и живой прогон (этапы 2–6)
@@ -104,7 +105,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ⬜ | T64 | [Приёмочные тесты №10–12 — отказ, приёмка, спор](tasks/T64-ac-review.md) | sonnet | T22, T43, T44, T45, T46 | — |
 | ⬜ | T65 | [Приёмочные тесты №15–16 — гонки, перезапуск, разбор апдейтов](tasks/T65-ac-races.md) | sonnet + advisor | G1, T43, T46, T40, T41 | — |
 | ⬜ | T66 | [Приёмочный тест №17 — MCP по stdio целиком](tasks/T66-ac-mcp.md) | sonnet | T50, T40, T21, T41 | — |
-| ⬜ | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
+| 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
 | ⬜ | T70 | [Документы — синхронизация с кодом, README «Запуск», examples/](tasks/T70-docs-sync.md) | haiku | T50, T51, T45, T46 | — |
 
 ### Волна 4 — после живого прогона (этап 7)
@@ -341,7 +342,7 @@ flowchart LR
   style T45 fill:#fff3b0
   style T46 fill:#eeeeee
   style T47 fill:#c8f7c5
-  style T50 fill:#e6d4ff
+  style T50 fill:#c8f7c5
   style T51 fill:#c8f7c5
   style T60 fill:#eeeeee
   style T61 fill:#eeeeee
@@ -350,7 +351,7 @@ flowchart LR
   style T64 fill:#eeeeee
   style T65 fill:#eeeeee
   style T66 fill:#eeeeee
-  style T67 fill:#eeeeee
+  style T67 fill:#cfe3ff
   style T70 fill:#eeeeee
   style T80 fill:#eeeeee
   style T81 fill:#eeeeee
