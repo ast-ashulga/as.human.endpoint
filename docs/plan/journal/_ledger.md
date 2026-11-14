@@ -35,3 +35,5 @@
 - 2026-11-14  T26 ревью (sonnet): Approved; fix round 1 по R45 (проверка владельца до apply_due). Отложено T26: _strip_paths только верхний уровень, history.note не нормализуется, apply_due по всем открытым задачам в list_tasks.
 - 2026-11-14  T40 ревью (sonnet): Approved; слит, done. Отложено T40: sk: на исходном вопросе сбрасывает собранные фото (необязательный слот, min>0); OSError при записи файла не ловится; все файлы .jpg.
 - 2026-11-14  T26 fix 1 8d0e820 проверен оркестратором (R45); слит, done.
+- 2026-11-14  T24 ревью (opus): Approved; слит, done. Отложено T24: cfg в resolve/auto_settle/dispute_deadline; audit().ok в тестах спора.
+- 2026-11-14  T23 impl done 370cd0b (669 passed, advisor да) → fix round 1 по R46(a) до ревью. T41 impl done 7481d86 (677 passed) → ревью. T42 impl done f5ed568: найдена ошибка dialog._slot_button (ck — 5 частей) → R47, fix round 1. Выдана T33 sonnet-impl.

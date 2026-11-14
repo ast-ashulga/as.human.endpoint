@@ -4,7 +4,7 @@ title: Бот — слот location (строгий радиус, lenient, жи�
 wave: 2
 stage: 3
 lane: bot
-status: in_progress
+status: review
 model: sonnet
 advisor: false
 owner: sonnet-impl

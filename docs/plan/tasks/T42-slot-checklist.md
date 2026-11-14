@@ -9,7 +9,7 @@ model: haiku
 advisor: false
 owner: haiku-impl
 depends_on: [T11, T13]
-files: [hep/bot/slot_ui/checklist.py, tests/test_slot_checklist.py]
+files: [hep/bot/slot_ui/checklist.py, tests/test_slot_checklist.py, hep/bot/dialog.py]
 verify: pytest -q tests/test_slot_checklist.py
 ---
 

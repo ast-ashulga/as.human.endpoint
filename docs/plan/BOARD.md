@@ -2,9 +2,13 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** █████████░░░░░░░░░░░ 22/51 (43%)
+**Всего:** █████████░░░░░░░░░░░ 23/51 (45%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
+
+## ⚠️ Ошибки плана
+
+- T42 и T47 могут идти параллельно, но делят файлы: ['hep/bot/dialog.py']
 
 ## По волнам
 
@@ -12,14 +16,15 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) | `███████░░░░░░░░░░░░░ 7/21 (33%)` |
+| Волна 2 — углубление (этапы 2–5) | `████████░░░░░░░░░░░░ 8/21 (38%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
-## 🟦 Готовы к старту (2)
+## 🟦 Готовы к старту (3)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
+| 🟦 | T44 | [Бот — приёмка принципалом (task.submitted, кнопки, /review)](tasks/T44-principal-bot.md) | sonnet | T12, T24, T25, T26 | — |
 | 🟦 | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | — |
 | 🟦 | T51 | [Консоль — seed-walks, просмотр, review, cancel, wallet, mandate, audit](tasks/T51-cli-full.md) | haiku | T07, T20, T26, T32 | — |
 
@@ -29,14 +34,14 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- | --- | --- | --- | --- |
 | 🟨 | T23 | [Жизненный цикл на стороне исполнителя — take, hide, abort, переназначение, отмена](tasks/T23-lifecycle.md) | opus + advisor | T13, T20 | opus-impl |
 | 🟨 | T30 | [Черновики — описание на месте → приватный черновик](tasks/T30-drafts.md) | sonnet + advisor | T04, T31 | sonnet-impl |
-| 🟨 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
+| 🟨 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13 | haiku-impl |
 
 ## 🟪 На ревью (1)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟪 | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
+| 🟪 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
 
@@ -77,18 +82,18 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ⬜ | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | — |
 | ⬜ | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | — |
 | 🟨 | T23 | [Жизненный цикл на стороне исполнителя — take, hide, abort, переназначение, отмена](tasks/T23-lifecycle.md) | opus + advisor | T13, T20 | opus-impl |
-| 🟪 | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
+| ✅ | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
 | ✅ | T25 | [События — получатели для всех видов](tasks/T25-events.md) | sonnet | T13 | sonnet-impl |
 | ✅ | T26 | [Представления — задача для агента, список, задание для исполнителя, фото](tasks/T26-views.md) | sonnet | T13, T20 | sonnet-impl |
 | 🟨 | T30 | [Черновики — описание на месте → приватный черновик](tasks/T30-drafts.md) | sonnet + advisor | T04, T31 | sonnet-impl |
 | ✅ | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | haiku-impl |
 | ✅ | T32 | [Каталог шаблонов — find_templates, get_template, статистика](tasks/T32-catalog.md) | sonnet | T13 | sonnet-impl |
-| ⬜ | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | — |
+| 🟨 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
-| 🟨 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
+| 🟪 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13 | haiku-impl |
 | ⬜ | T43 | [Бот — команды исполнителя /tasks /my /wallet /abort с причиной](tasks/T43-executor-commands.md) | sonnet | T12, T23, T26 | — |
-| ⬜ | T44 | [Бот — приёмка принципалом (task.submitted, кнопки, /review)](tasks/T44-principal-bot.md) | sonnet | T12, T24, T25, T26 | — |
+| 🟦 | T44 | [Бот — приёмка принципалом (task.submitted, кнопки, /review)](tasks/T44-principal-bot.md) | sonnet | T12, T24, T25, T26 | — |
 | ⬜ | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | — |
 | ⬜ | T46 | [Бот — сообщения исполнителю по всем событиям, доработка, очистка диалога](tasks/T46-notify-full.md) | sonnet | T12, T25, T45 | — |
 | ✅ | T47 | [Бот — UX диалога (подписи в сводке, номер шага без знаменателя)](tasks/T47-dialog-ux.md) | haiku | T11, T13 | haiku-impl |
@@ -328,18 +333,18 @@ flowchart LR
   style T21 fill:#eeeeee
   style T22 fill:#eeeeee
   style T23 fill:#fff3b0
-  style T24 fill:#e6d4ff
+  style T24 fill:#c8f7c5
   style T25 fill:#c8f7c5
   style T26 fill:#c8f7c5
   style T30 fill:#fff3b0
   style T31 fill:#c8f7c5
   style T32 fill:#c8f7c5
-  style T33 fill:#eeeeee
+  style T33 fill:#fff3b0
   style T40 fill:#c8f7c5
-  style T41 fill:#fff3b0
+  style T41 fill:#e6d4ff
   style T42 fill:#fff3b0
   style T43 fill:#eeeeee
-  style T44 fill:#eeeeee
+  style T44 fill:#cfe3ff
   style T45 fill:#eeeeee
   style T46 fill:#eeeeee
   style T47 fill:#c8f7c5
