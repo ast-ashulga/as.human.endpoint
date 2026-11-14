@@ -158,6 +158,26 @@ def test_get_task_reads_with_revoked_or_expired_mandate(db):
     assert code(e) == "no_mandate"
 
 
+def test_get_task_foreign_task_not_found_and_untouched(db, monkeypatch):
+    cfg, conn = db
+    with store.tx(conn):
+        other = dict(store.doc_get(conn, "mandate", MND), id="mnd_other")
+        store.doc_put(conn, "mandate", "mnd_other", other)
+    own = mk(conn, cfg)["id"]
+    foreign = mk(conn, cfg, mandate_id="mnd_other")
+    calls = []
+    monkeypatch.setattr(views.timers, "apply_due", lambda c, task_id: calls.append(task_id) or 0)
+    for task_id in (foreign["id"], "tsk_net"):
+        with pytest.raises(HepError) as e:
+            view(conn, task_id)
+        assert code(e) == "task_not_found"
+    assert calls == []                                   # ленивые таймеры чужой задачи не запускались
+    with store.tx(conn):
+        after = _task.load(conn, foreign["id"])
+    assert after["state"] == foreign["state"] and after["updated_at"] == foreign["updated_at"]
+    assert view(conn, own)["task_id"] == own and calls == [own]
+
+
 def test_list_tasks_filters_and_order(db):
     cfg, conn = db
     a = mk(conn, cfg, state="cancelled")["id"]

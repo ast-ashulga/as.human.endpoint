@@ -138,9 +138,9 @@ def get_task(conn, *, agent_id, task_id, mandate_id=None) -> dict:
     или истёкший мандат не мешает читать свои задачи; чужая и несуществующая задача — `task_not_found`."""
     with store.tx(conn):
         m = mandate.load_owned(conn, mandate_id, agent_id)
+        _task.load_for_mandate(conn, task_id, m["id"])      # чужая/несуществующая — task_not_found до таймеров (R45)
         timers.apply_due(conn, task_id)
-        task = _task.load_for_mandate(conn, task_id, m["id"])
-        return agent_view(conn, task)
+        return agent_view(conn, _task.load_for_mandate(conn, task_id, m["id"]))
 
 
 def _states_filter(state) -> list[str] | None:
