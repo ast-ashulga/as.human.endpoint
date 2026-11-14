@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ██████████████░░░░░░ 39/55 (71%)
+**Всего:** ███████████████░░░░░ 40/55 (73%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,7 +12,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) | `███████████████████░ 24/25 (96%)` |
+| Волна 2 — углубление (этапы 2–5) | `████████████████████ 25/25 (100%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
@@ -30,11 +30,9 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50, T27, T48 | — |
 | 🟦 | T70 | [Документы — синхронизация с кодом, README «Запуск», examples/](tasks/T70-docs-sync.md) | haiku | T50, T51, T45, T46, T29, T27, T48 | — |
 
-## 🟨 В работе (1)
+## 🟨 В работе (0)
 
-| | id | Задача | Модель | Зависит от | Исполнитель |
-| --- | --- | --- | --- | --- | --- |
-| 🟨 | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
+—
 
 ## 🟪 На ревью (0)
 
@@ -88,7 +86,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | haiku-impl |
 | ✅ | T32 | [Каталог шаблонов — find_templates, get_template, статистика](tasks/T32-catalog.md) | sonnet | T13 | sonnet-impl |
 | ✅ | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
-| 🟨 | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
+| ✅ | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
@@ -380,7 +378,7 @@ flowchart LR
   style T31 fill:#c8f7c5
   style T32 fill:#c8f7c5
   style T33 fill:#c8f7c5
-  style T34 fill:#fff3b0
+  style T34 fill:#c8f7c5
   style T40 fill:#c8f7c5
   style T41 fill:#c8f7c5
   style T42 fill:#c8f7c5
