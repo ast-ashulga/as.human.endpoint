@@ -65,10 +65,10 @@ def available_tasks(conn, executor_id, cfg=None) -> list[dict]:
 
 
 def my_tasks(conn, executor_id) -> list[dict]:
-    """Задачи исполнителя в accepted и submitted: `executor_view` каждой."""
+    """Задачи исполнителя в accepted, submitted и disputed: `executor_view` каждой."""
     with store.tx(conn):
-        tasks = _tasks_of(conn, "executor_id = ? AND state IN ('accepted', 'submitted')", (executor_id,))
-        return [views.view_for_executor(conn, t) for t in tasks if t["state"] in ("accepted", "submitted")]
+        tasks = _tasks_of(conn, "executor_id = ? AND state IN ('accepted', 'submitted', 'disputed')", (executor_id,))
+        return [views.view_for_executor(conn, t) for t in tasks if t["state"] in ("accepted", "submitted", "disputed")]
 
 
 def take(conn, *, executor_id, task_id, cfg=None) -> dict:
