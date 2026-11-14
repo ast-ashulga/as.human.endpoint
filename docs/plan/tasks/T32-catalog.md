@@ -4,7 +4,7 @@ title: Каталог шаблонов — find_templates, get_template, ста�
 wave: 2
 stage: 4
 lane: templates
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

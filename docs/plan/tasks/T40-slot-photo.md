@@ -4,10 +4,10 @@ title: Бот — слот photo (скачивание, sha256, счётчик, 
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T11, T13]
 files: [hep/bot/slot_ui/photo.py, tests/test_slot_photo.py]
 verify: pytest -q tests/test_slot_photo.py

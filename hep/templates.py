@@ -319,26 +319,147 @@ def set_status(conn, id, version, **fields) -> None:
 
 # --- каталог, статистика (T32) ---------------------------------------------------
 
-def catalog(conn, principal_id, *, tags=None, status=None, slot_types=None, own_only=False, limit=50) -> list[dict]:
-    """T32."""
-    raise NotImplementedError
+DEFAULT_CATALOG_STATUS = ("verified", "draft")
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
+_EXPLICIT = ("agent", "principal", "dispatcher")
+_CATALOG_STATS = ("tasks", "accepted_explicit_pct", "accepted_auto_pct", "disputed_pct")
 
 
-def describe(conn, ref, principal_id) -> dict:
-    """T32."""
-    raise NotImplementedError
+def _pct(n: int, total: int) -> int:
+    """Целый процент, округление half-up; без задач — 0."""
+    return int(100 * n / total + 0.5) if total else 0
+
+
+def _as_list(x) -> list:
+    return [x] if isinstance(x, str) else list(x)
+
+
+def _take_minutes(task_row, history: list) -> float | None:
+    """Минуты от предложения до первого «accepted» в history; не брали — None."""
+    taken = next((h.get("at") for h in history if h.get("state") == "accepted"), None)
+    offered = task_row["offered_at"] or next((h.get("at") for h in history if h.get("state") == "offered"), None) \
+        or task_row["created_at"]
+    if not taken or not offered:
+        return None
+    try:
+        return (clock.parse_iso(taken) - clock.parse_iso(offered)).total_seconds() / 60
+    except (ValueError, TypeError):
+        return None
 
 
 def stats(conn, id, version) -> dict:
-    """T32."""
-    raise NotImplementedError
+    """По версии: tasks (всего задач), accepted_explicit_pct (settled, decided_by ∈ agent/principal/dispatcher),
+    accepted_auto_pct (settled, decided_by == 'auto'), disputed_pct (побывали в disputed по history) — проценты
+    целые от всех задач, при 0 задач 0; median_take_minutes (None, пока никто не брал), avg_reward."""
+    rows = conn.execute("SELECT state, decided_by, reward, history, offered_at, created_at FROM task "
+                        "WHERE template_ref = ?", (f"{id}@{version}",)).fetchall()
+    total = len(rows)
+    explicit = auto = disputed = 0
+    takes, rewards = [], []
+    for row in rows:
+        history = store.loads(row["history"]) or []
+        if row["state"] == "settled":
+            explicit += row["decided_by"] in _EXPLICIT
+            auto += row["decided_by"] == "auto"
+        disputed += any(h.get("state") == "disputed" for h in history)
+        rewards.append(row["reward"])
+        minutes = _take_minutes(row, history)
+        if minutes is not None:
+            takes.append(minutes)
+    takes.sort()
+    median = None
+    if takes:
+        mid = len(takes) // 2
+        median = takes[mid] if len(takes) % 2 else (takes[mid - 1] + takes[mid]) / 2
+        median = round(median, 1)
+        median = int(median) if median == int(median) else median
+    avg = round(sum(rewards) / total, 2) if total else 0
+    return {"tasks": total, "accepted_explicit_pct": _pct(explicit, total), "accepted_auto_pct": _pct(auto, total),
+            "disputed_pct": _pct(disputed, total), "median_take_minutes": median,
+            "avg_reward": int(avg) if avg == int(avg) else avg}
+
+
+def _listable(conn, principal_id: str, statuses) -> dict[str, list[dict]]:
+    """Видимые принципалу версии нужных статусов (blocked — никогда), сгруппированные по id шаблона."""
+    wanted = {s for s in statuses if s != "blocked"}
+    by_id: dict[str, list[dict]] = {}
+    for rec in map(_record, conn.execute(_SELECT).fetchall()):
+        if rec["status"] in wanted and visible_to(rec, principal_id):
+            by_id.setdefault(rec["id"], []).append(rec)
+    return by_id
+
+
+def _best(recs: list[dict]) -> dict:
+    """Правило resolve: verified выше draft, затем максимальный semver."""
+    return min(recs, key=lambda r: (_RANK.get(r["status"], 2), tuple(-n for n in _semver(r["version"]))))
+
+
+def _catalog_item(conn, rec: dict, principal_id: str, st: dict) -> dict:
+    content, assessed = rec["content"], rec["assessed"]
+    reward = {k: v for k, v in (assessed.get("reward") or content["reward"]).items() if k != "currency"}
+    example = {"template": rec["ref"]}
+    if content.get("example_input") is not None:
+        example["input"] = content["example_input"]
+    return {
+        "ref": rec["ref"], "title": content["title"], "description": content.get("description", ""),
+        "tags": list(content.get("tags") or []), "status": rec["status"], "own": rec["owner"] == principal_id,
+        "reward": reward, "risk": assessed.get("risk"), "evidence": assessed.get("evidence"),
+        "skills": list(assessed.get("skills") or []), "slots": [s["type"] for s in content["slots"]],
+        "stats": {k: st[k] for k in _CATALOG_STATS}, "example": example,
+    }
+
+
+def catalog(conn, principal_id, *, tags=None, status=None, slot_types=None, own_only=False, limit=50) -> list[dict]:
+    """Компактный каталог: публичные verified/deprecated и любые версии своего принципала; blocked — никогда.
+    Фильтры: tags и slot_types — все указанные; status (по умолчанию verified+draft); own_only; limit (50, ≤ 100).
+    Одна строка на шаблон — лучшая видимая версия среди подошедших по статусу (правило resolve).
+    Порядок: verified выше draft, затем число задач по убыванию, затем id."""
+    statuses = DEFAULT_CATALOG_STATUS if status is None else _as_list(status)
+    want_tags = set(_as_list(tags)) if tags else set()
+    want_types = set(_as_list(slot_types)) if slot_types else set()
+    limit = DEFAULT_LIMIT if limit is None else max(1, min(int(limit), MAX_LIMIT))
+    rows = []
+    for tid, recs in _listable(conn, principal_id, statuses).items():
+        if own_only:
+            recs = [r for r in recs if r["owner"] == principal_id]
+        recs = [r for r in recs
+                if want_tags <= set(r["content"].get("tags") or [])
+                and want_types <= {s["type"] for s in r["content"]["slots"]}]
+        if recs:
+            rec = _best(recs)
+            rows.append((rec, stats(conn, rec["id"], rec["version"])))
+    rows.sort(key=lambda p: (_RANK.get(p[0]["status"], 2), -p[1]["tasks"], p[0]["id"]))
+    return [_catalog_item(conn, rec, principal_id, st) for rec, st in rows[:limit]]
+
+
+def describe(conn, ref, principal_id) -> dict:
+    """Полное содержимое + запись (status, screened, blocked_reason, visibility, own, parent, successor, assessed,
+    stats) + versions [{version, status}] (только видимые принципалу, по возрастанию semver).
+    Без версии в ref — лучшая видимая; невидимый → template_not_found."""
+    rec = resolve(conn, ref, principal_id, for_new_task=False)
+    versions = sorted((r for r in map(_record, conn.execute(_SELECT + " WHERE v.id = ?", (rec["id"],)).fetchall())
+                       if visible_to(r, principal_id)), key=lambda r: _semver(r["version"]))
+    return {
+        "ref": rec["ref"], "content": rec["content"], "status": rec["status"], "screened": rec["screened"],
+        "blocked_reason": rec["blocked_reason"], "visibility": rec["visibility"],
+        "own": rec["owner"] == principal_id, "parent": rec["parent"], "successor": rec["successor"],
+        "assessed": rec["assessed"], "stats": stats(conn, rec["id"], rec["version"]),
+        "versions": [{"version": r["version"], "status": r["status"]} for r in versions],
+    }
 
 
 def find_for_mandate(conn, *, agent_id, mandate_id=None, **filters) -> list[dict]:
-    """T32; своя tx; мандат проверяется первым."""
-    raise NotImplementedError
+    """Каталог для принципала мандата; мандат проверяется первым (до любых сведений о шаблонах)."""
+    from hep.core import mandate
+    with store.tx(conn):
+        m = mandate.load_checked(conn, mandate_id, agent_id)
+        return catalog(conn, m["principal"]["id"], **filters)
 
 
 def get_for_mandate(conn, *, agent_id, ref, mandate_id=None) -> dict:
-    """T32; своя tx."""
-    raise NotImplementedError
+    """Шаблон целиком для принципала мандата; мандат проверяется первым."""
+    from hep.core import mandate
+    with store.tx(conn):
+        m = mandate.load_checked(conn, mandate_id, agent_id)
+        return describe(conn, ref, m["principal"]["id"])

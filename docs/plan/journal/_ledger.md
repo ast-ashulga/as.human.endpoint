@@ -23,3 +23,18 @@
 - 2026-11-14  T31 ревью (sonnet): Approved, 0 Critical/Important; слит, done.
 - Отложенные мелочи T31 (в карточку той задачи, что следующей тронет hep/moderation.py, или в T70): (1) убирать символы Cc/Cf перед сопоставлением (обход «взл​ом» с zero-width); омоглифы — в 0.1; (2) check_description сканирует все строки под slots, включая name/type/when — сузить до prompt/labels/items/options; (3) неверный regex в стоп-листе → ValueError с path:lineno; (4) тесты: плохая строка, кэш, совпадение через перевод строки, «вооружение» не ловится, поля по одному. Вопрос владельцу: `закладк\w*` ловит «закладка в браузере», `следи за` ловит «последи за кошкой».
 - 2026-11-14  T20 ревью (sonnet): Approved, 0 Critical/Important; слит, done. В contracts §8 дописаны available_now при незаданных лимитах и смысл telegram_connected. Мелочь: тест load_owned на expired+чужой агент — отложено.
+- 2026-11-14  Выданы T23 opus-impl, T24 sonnet-impl (база 117a52b)
+- 2026-11-14  T25 BLOCKED: 3 теста этапа 1 закрепляли поведение до R35 → R40 (только доставленные предложения; T25 правит test_offers.py::test_stale_offer_after_cancel). Fix round 1. T32 impl done 6f849cb (624 passed) → ревью. Выдана T26 sonnet-impl.
+- 2026-11-14  T25 fix 1 fd0d3f4 (622 passed) → ревью. Выдана T40 sonnet-impl.
+- 2026-11-14  T32 ревью (sonnet): Approved, 0 Critical/Important; слит, done.
+- Отложенные мелочи T32: в промпт T50 — проверять `limit` (целое) и `status` (список строк) до вызова catalog, иначе `bad_input`; `get_template` отдаёт `describe` как есть (content вложен). В карточку следующей задачи, что тронет templates.py: тест semver 0.0.9/0.0.10, тест скрытой чужой приватной версии в каталоге, stats только после limit, offered_at при повторном предложении.
+- 2026-11-14  T26 impl done 6c21e9d (657 passed), 3 оговорки → R41 (agent_id не в executor_view), R42 (лимит ядра 200, 100 в T50), R43 (extra.last_comment; сообщено T24) → ревью. Выдана T41 sonnet-impl.
+- 2026-11-14  T25 ревью (sonnet): Approved; слит, done (675 passed). R44 (hep_env для тестов возврата), contracts §8 о cfg=None обновлён; сообщено T23, T24.
+- 2026-11-14  T40 impl done 557c3c8 (661 passed) → ревью. Выдана T42 haiku-impl.
+- 2026-11-14  T24 impl done a28ba52 (703 passed, advisor да) → ревью opus. Для T22: auto_settle принимает accepted с ever_submitted (переводит в submitted и закрывает); resolve/auto_settle/dispute_deadline без cfg — комиссия из окружения. Выдана T30 sonnet-impl.
+- 2026-11-14  T26 ревью (sonnet): Approved; fix round 1 по R45 (проверка владельца до apply_due). Отложено T26: _strip_paths только верхний уровень, history.note не нормализуется, apply_due по всем открытым задачам в list_tasks.
+- 2026-11-14  T40 ревью (sonnet): Approved; слит, done. Отложено T40: sk: на исходном вопросе сбрасывает собранные фото (необязательный слот, min>0); OSError при записи файла не ловится; все файлы .jpg.
+- 2026-11-14  T26 fix 1 8d0e820 проверен оркестратором (R45); слит, done.
+- 2026-11-14  T24 ревью (opus): Approved; слит, done. Отложено T24: cfg в resolve/auto_settle/dispute_deadline; audit().ok в тестах спора.
+- 2026-11-14  T23 impl done 370cd0b (669 passed, advisor да) → fix round 1 по R46(a) до ревью. T41 impl done 7481d86 (677 passed) → ревью. T42 impl done f5ed568: найдена ошибка dialog._slot_button (ck — 5 частей) → R47, fix round 1. Выдана T33 sonnet-impl.
+- 2026-11-14  T23 BLOCKED на R46(a): finish_refund заморожен и без recipients → R48 (необязательный recipients в finish_refund; _task.py в files: T23). Fix round 2 + merge feat/wave2 в plan/T23 для теста по T25.

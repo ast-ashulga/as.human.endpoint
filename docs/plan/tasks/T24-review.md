@@ -4,7 +4,7 @@ title: Приёмка — accept, redo, dispute (агент и принципа�
 wave: 2
 stage: 2
 lane: core
-status: in_progress
+status: done
 model: sonnet
 advisor: true
 owner: sonnet-impl

@@ -477,7 +477,8 @@ def finish_payout(conn, task: dict, *, decided_by: str, actor: str, cfg, note: s
     1) условный transition('settled') → 2) haatpay.create_payout(idem_key=f'payout:{task_id}') →
     3) mandate.settle(gross из ответа ХаатПэй) → decided_by, extra.payout {id, gross, fee, net} →
     событие task.settled {net, fee, decided_by}. Нет executor_id → bad_state."""
-def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None) -> dict
+def finish_refund(conn, task: dict, *, to: str, actor: str, note: str = "", data: dict | None = None,
+                  recipients: list[str] | None = None) -> dict   # recipients — T23, R48: передаётся в emit как есть (None — по таблице)
     """Конечный переход с возвратом: to ∈ {expired, cancelled, rejected, refunded}. Откуда: expired/cancelled — из
     pending | offered | accepted; rejected — из pending; refunded — из disputed; иначе task_unavailable (деньги не двигаются).
     Порядок (R15), одна tx: 1) условный transition(to) → 2) haatpay.create_refund(idem_key=f'refund:{task_id}') →
@@ -605,16 +606,16 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `task.submitted` | `{}` | принципал, если `principal_recipient` не `None` |
 | `task.redo` | `{comment, by}` | исполнитель задачи |
 | `task.settled` | `{net, fee, decided_by}` | исполнитель задачи |
-| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому доставлен `task.offered` этой задачи (R35) |
+| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
 | `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`) | исполнитель, у которого вышел срок |
-| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому доставлен `task.offered` этой задачи (R35) |
+| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
 | `task.disputed` | `{reason, by}` | исполнитель и диспетчеры |
 | `task.refunded` | `{}` | исполнитель и диспетчеры |
 | `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |
 | `template.created` | `{ref, agent_id}` | диспетчеры |
 | `pay.*` | объект ХаатПэй | никому |
 
-Реализация T06 даёт `task.redo|settled|cancelled|timeout|expired|disputed|refunded` только исполнителю задачи (если он есть), а `pending`, `submitted`, `rejected`, `aborted`, `template.created` — пустой список до T25. **Диспетчеров для `task.disputed`/`task.refunded` добавляет T25**; **T23, обнуляя `executor_id` до `task.timeout`, передаёт `recipients` явно** (иначе получатель пропадёт; R16). `emit` вне `store.tx` — `RuntimeError`; `cfg=None` читается из окружения только когда нужен (`task.offered`).
+Реализация T06 даёт `task.redo|settled|cancelled|timeout|expired|disputed|refunded` только исполнителю задачи (если он есть), а `pending`, `submitted`, `rejected`, `aborted`, `template.created` — пустой список до T25. **Диспетчеров для `task.disputed`/`task.refunded` добавляет T25**; **T23, обнуляя `executor_id` до `task.timeout`, передаёт `recipients` явно** (иначе получатель пропадёт; R16). `emit` вне `store.tx` — `RuntimeError`; `cfg=None` читается из окружения (`load_config()`, в том числе `.env`) только когда нужен: `task.offered`, `task.pending`, `template.created`, `task.disputed`, `task.refunded` (T25). `_task.finish_refund` передаёт `cfg=None`, поэтому тесты, которые проверяют получателей `task.refunded` после возврата, обязаны выставить окружение через `tests.helpers.hep_env` (R44).
 
 ### Вид задачи для агента
 

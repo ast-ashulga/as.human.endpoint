@@ -4,12 +4,12 @@ title: Бот — слот checklist (пункты по одному, свои �
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: haiku
 advisor: false
-owner: ""
-depends_on: [T11, T13]
-files: [hep/bot/slot_ui/checklist.py, tests/test_slot_checklist.py]
+owner: haiku-impl
+depends_on: [T11, T13, T47]
+files: [hep/bot/slot_ui/checklist.py, tests/test_slot_checklist.py, hep/bot/dialog.py]
 verify: pytest -q tests/test_slot_checklist.py
 ---
 

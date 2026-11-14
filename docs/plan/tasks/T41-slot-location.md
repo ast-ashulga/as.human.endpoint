@@ -4,10 +4,10 @@ title: Бот — слот location (строгий радиус, lenient, жи�
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: review
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T11, T13]
 files: [hep/bot/slot_ui/location.py, tests/test_slot_location.py]
 verify: pytest -q tests/test_slot_location.py

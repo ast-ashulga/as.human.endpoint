@@ -9,7 +9,7 @@ model: opus
 advisor: true
 owner: opus-impl
 depends_on: [T13, T20]
-files: [hep/core/lifecycle.py, tests/test_lifecycle.py]
+files: [hep/core/lifecycle.py, tests/test_lifecycle.py, hep/core/_task.py]
 verify: pytest -q tests/test_lifecycle.py
 ---
 
