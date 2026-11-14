@@ -43,3 +43,4 @@
 - 2026-11-14  T23 fix 2 8e4e280 (791 passed; R46, R48) → ревью opus.
 - 2026-11-14  Выдана T44 sonnet-impl (база 4ad3e26).
 - 2026-11-14  T42 fix 1 4713f25 (684 passed; R47) → ревью. Выдана T51 haiku-impl.
+- 2026-11-14  T30 ревью (opus): Approved; слит, done. R49 (deprecated-дубль → template_deprecated в T21). Отложено: RecursionError в templates.check_schema на input_schema глубины ~100 (T04, → bad_template /input_schema); NFC в drafts.slug и хэше (решение владельца — хэш); check_description не смотрит tags (T31).

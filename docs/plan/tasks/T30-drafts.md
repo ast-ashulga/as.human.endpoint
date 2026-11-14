@@ -4,7 +4,7 @@ title: Черновики — описание на месте → приват�
 wave: 2
 stage: 4
 lane: templates
-status: review
+status: done
 model: sonnet
 advisor: true
 owner: sonnet-impl
