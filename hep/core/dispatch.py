@@ -197,7 +197,8 @@ def deprecate_template(conn, *, ref, dispatcher_id, successor=None, cfg=None) ->
 
 
 def block_template(conn, *, ref, reason, dispatcher_id, cfg=None) -> dict:
-    """draft → blocked с причиной."""
+    """draft → blocked с причиной; задачи этой версии в `pending` отклоняются с возвратом (R66, одна транзакция).
+    Возвращает запись версии + `rejected_tasks` (id отклонённых задач)."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
         reason = _need_text(reason, "Причина блокировки")
@@ -206,7 +207,19 @@ def block_template(conn, *, ref, reason, dispatcher_id, cfg=None) -> dict:
             raise HepError("bad_template", "Заблокировать можно только черновик",
                            {"ref": record["ref"], "status": record["status"]})
         templates.set_status(conn, record["id"], record["version"], status="blocked", blocked_reason=reason)
-        return templates.get_version(conn, record["id"], record["version"])
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM task WHERE template_ref = ? AND state = 'pending' ORDER BY created_at, rowid",
+            (record["ref"],))]
+        rejected = []
+        for task_id in ids:
+            task = _load_task(conn, task_id)    # ленивые таймеры могли уже закрыть задачу
+            if task["state"] != "pending":
+                continue
+            why = f"черновик заблокирован: {reason}"
+            task["extra"] = {**(task.get("extra") or {}), "rejection": {"reason": why}}
+            _task.finish_refund(conn, task, to="rejected", actor=dispatcher_id, note=why, data={"reason": why})
+            rejected.append(task_id)
+        return {**templates.get_version(conn, record["id"], record["version"]), "rejected_tasks": rejected}
 
 
 def describe_template(conn, ref, *, dispatcher_id, cfg=None) -> dict:
