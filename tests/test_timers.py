@@ -429,3 +429,24 @@ def test_apply_due_warns_when_steps_exhausted(env, monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="hep.timers"):
         assert apply(conn, t["id"]) == 1
     assert any(t["id"] in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+
+
+# ---------- R84: review_by после redo ----------
+
+def test_redo_clears_review_by_and_timeout_sets_it_again(env):
+    """После `redo` у `accepted` нет `review_by` (R84): sweep её не трогает; `complete_by` вышел →
+    обратно в `submitted` с новым `review_by` (правило 1 протокола), и только он закрывает автоприёмкой."""
+    from hep.core import review_task
+    cfg, conn = env
+    t = mk(conn, cfg, state="submitted", executor_id="tg2", ever_submitted=1, result=RESULT)
+    assert t["review_by"] is not None
+    review_task(conn, task_id=t["id"], decision="redo", comment="поправьте", actor="agent",
+                actor_id="agent-1", mandate_id=MND, cfg=cfg)
+    task = load(conn, t["id"])
+    assert task["state"] == "accepted" and task["review_by"] is None
+    clock.advance(timedelta(hours=11))
+    assert timers.sweep(conn) == 0 and load(conn, t["id"])["review_by"] is None
+    clock.advance(timedelta(hours=1))                                   # complete_by
+    assert timers.sweep(conn) == 1
+    task = load(conn, t["id"])
+    assert task["state"] == "submitted" and task["review_by"] == clock.iso(clock.now() + timedelta(hours=12))

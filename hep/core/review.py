@@ -79,9 +79,9 @@ def review_task(conn, *, task_id, decision, comment=None, actor="agent", actor_i
 
 
 def _redo(conn, task: dict, comment: str, actor: str, who: str, cfg) -> None:
-    """submitted → accepted тому же исполнителю: `redo_count += 1`, новый `complete_by`, комментарий,
-    событие `task.redo {comment, by}`. Результат и `ever_submitted` остаются: если исполнитель откажется
-    или не успеет, задача вернётся в `submitted` с прежним результатом."""
+    """submitted → accepted тому же исполнителю: `redo_count += 1`, новый `complete_by`, `review_by = None`
+    до следующей сдачи (R84), комментарий, событие `task.redo {comment, by}`. Результат и `ever_submitted`
+    остаются: если исполнитель откажется или не успеет, задача вернётся в `submitted` с прежним результатом."""
     content = views.template_of(conn, task)["content"]
     if task.get("redo_count", 0) >= content.get("redo_limit", 1):
         raise HepError("redo_limit", "Лимит доработок исчерпан: остаются accept и dispute",
@@ -92,6 +92,7 @@ def _redo(conn, task: dict, comment: str, actor: str, who: str, cfg) -> None:
                        {"work_by": task["work_by"]})
     task["redo_count"] = task.get("redo_count", 0) + 1
     task["complete_by"] = deadlines.complete_by(now, content["sla"], task["work_by"])
+    task["review_by"] = None
     task["extra"] = {**(task.get("extra") or {}), "last_comment": comment}
     _task.transition(conn, task, "accepted", actor=who, note=comment, expect="submitted")
     events.emit(conn, "task.redo", task, {"comment": comment, "by": actor}, cfg=cfg)

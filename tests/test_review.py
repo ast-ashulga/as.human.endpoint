@@ -625,3 +625,90 @@ def test_agent_foreign_task_not_found_before_timers_r45(env, monkeypatch):
         act(conn, cfg, task, "accept")
     assert code(e) == "nothing_to_review" and e.value.details == {"state": "settled", "decided_by": "auto"}
     assert calls == [task["id"]]
+
+
+# ---------- R84: review_by после redo ----------
+
+def merge_with_redo(conn) -> str:
+    """Копия review_merge с redo_limit 1 (у стартовой доработок нет)."""
+    from hep import templates
+    with store.tx(conn):
+        content = dict(templates.get_version(conn, "hep.dev/review_merge", "0.0.1")["content"])
+        content.update(id="hep.test/merge-redo", redo_limit=1)
+        templates.insert_version(conn, content, status="verified", visibility="public", owner="platform",
+                                 created_by=None, assessed=templates.assess_verified(content),
+                                 content_hash=templates.content_hash(content))
+    return f"hep.test/merge-redo@{content['version']}"
+
+
+def test_redo_clears_review_by_until_resubmit(env):
+    from datetime import timedelta
+    from hep.core import submit
+    cfg, conn = env
+    ref = merge_with_redo(conn)
+    task = mk(conn, cfg, ref=ref)
+    assert task["review_by"] is not None
+    act(conn, cfg, task, "redo", "поправьте")
+    stored = load(conn, task)
+    assert stored["state"] == "accepted" and stored["review_by"] is None
+    clock.advance(timedelta(hours=1))
+    view = submit(conn, executor_id=DOER, task_id=task["id"], result=RESULT, cfg=cfg)
+    resubmitted = load(conn, task)
+    assert resubmitted["state"] == "submitted" and resubmitted["review_by"] is not None
+    assert resubmitted["review_by"] == view["review_by"]
+    assert resubmitted["review_by"] != task["review_by"]            # новый срок от новой сдачи
+
+
+def test_redo_by_principal_also_clears_review_by(env):
+    cfg, conn = env
+    task = mk(conn, cfg, ref=WALK)
+    act(conn, cfg, task, "redo", "ещё", actor="principal", actor_id=PRINCIPAL)
+    assert load(conn, task)["review_by"] is None
+
+
+# ---------- R76: принципал получает решение, если ему доставлено «Сдано» ----------
+
+def submitted_through_core(conn, cfg, *, delivered):
+    """Задача `accepted` → настоящая сдача (`task.submitted` принципалу); доставка — по флагу."""
+    from hep.core import submit
+    ref = merge_with_redo(conn)
+    task = make_task(conn, template_ref=ref, state="accepted", executor_id=DOER, cfg=cfg)
+    submit(conn, executor_id=DOER, task_id=task["id"], result=RESULT, cfg=cfg)
+    [(event_id, _)] = events_of(conn, "task.submitted", task)
+    assert deliveries(conn, event_id) == [PRINCIPAL]
+    if delivered:
+        with store.tx(conn):
+            store.mark_delivered(conn, event_id, PRINCIPAL)
+    return task
+
+
+@pytest.mark.parametrize("decision,comment,kind,extra", [
+    ("accept", None, "task.settled", []), ("redo", "поправьте", "task.redo", []),
+    ("dispute", "не то", "task.disputed", ["tg1"])])
+def test_principal_notified_of_agent_decision_after_delivered_submitted(env, decision, comment, kind, extra):
+    cfg, conn = env
+    task = submitted_through_core(conn, cfg, delivered=True)
+    act(conn, cfg, task, decision, comment)
+    [(event_id, _)] = events_of(conn, kind, task)
+    assert deliveries(conn, event_id) == sorted([DOER, PRINCIPAL, *extra])
+
+
+@pytest.mark.parametrize("decision,comment,kind,extra", [
+    ("accept", None, "task.settled", []), ("redo", "поправьте", "task.redo", []),
+    ("dispute", "не то", "task.disputed", ["tg1"])])
+def test_principal_not_notified_if_submitted_not_delivered(env, decision, comment, kind, extra):
+    cfg, conn = env
+    task = submitted_through_core(conn, cfg, delivered=False)
+    act(conn, cfg, task, decision, comment)
+    [(event_id, _)] = events_of(conn, kind, task)
+    assert deliveries(conn, event_id) == sorted([DOER, *extra])
+
+
+def test_principal_notified_when_dispatcher_refunds_dispute(env):
+    cfg, conn = env
+    task = submitted_through_core(conn, cfg, delivered=True)
+    act(conn, cfg, task, "dispute", "не то")
+    with store.tx(conn):
+        review.resolve(conn, _task.load(conn, task["id"]), "caller", "в пользу заказчика", "tg1")
+    [(event_id, _)] = events_of(conn, "task.refunded", task)
+    assert deliveries(conn, event_id) == sorted([DOER, "tg1", PRINCIPAL])
