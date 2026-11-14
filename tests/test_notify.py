@@ -1,0 +1,290 @@
+"""T46: сообщения исполнителю и диспетчеру по всем событиям (FakeAdapter + настоящая база + Bot.step).
+
+Предусловия — `tests/helpers.make_task` + прямой `events.emit` (без `review`/`timers`). Тесты, где получатели
+вычисляются после возврата/спора, выставляют `hep_env` (R44). Диспетчеры — `tg1` (@disp), `tg4` (@disp2), исполнитель — `tg2`.
+Тексты — литералами; `hep.bot.notify` на уровне модуля не импортируется (харнесс подставляет свои реестры).
+"""
+import pytest
+
+from hep import clock, core, store
+from hep.core import events, executors
+from tests.helpers import BotHarness, hep_env, init_db, make_task
+
+DISP = 1
+EX = 2
+DISP2 = 4
+WALK = "hep.demo/walk@0.0.1"
+WALK_TITLE = "Прогулка с фото и впечатлениями"
+
+
+class World:
+    def __init__(self, cfg, conn, harness):
+        self.cfg, self.conn, self.h = cfg, conn, harness
+
+    def task(self, state="accepted", executor_id=f"tg{EX}", **kw):
+        return make_task(self.conn, template_ref=WALK, state=state, executor_id=executor_id, cfg=self.cfg, **kw)
+
+    def emit(self, kind, task, data=None, recipients=None):
+        with store.tx(self.conn):
+            events.emit(self.conn, kind, task, data or {}, recipients=recipients, cfg=self.cfg)
+        self.h.step()
+
+    def dialog(self, chat=EX):
+        return store.doc_get(self.conn, "dialog", f"tg{chat}") or {}
+
+
+@pytest.fixture
+def w(tmp_path, monkeypatch, frozen_clock):
+    cfg, conn = init_db(tmp_path, dispatchers=("disp", "disp2"))
+    hep_env(monkeypatch, cfg)
+    executors.register_executor(conn, chat_id=EX, username="qa", name="Тестер")
+    executors.register_executor(conn, chat_id=DISP2, username="disp2", name="Второй диспетчер")
+    harness = BotHarness(cfg, conn)
+    yield World(cfg, conn, harness)
+    harness.close()
+    conn.close()
+
+
+def _local(w, task, field):
+    return clock.fmt_local(clock.parse_iso(task[field]), w.cfg.tz)
+
+
+# --------------------------------------------------------------------------------------- тексты по видам
+
+OUTCOMES = {
+    "returned": "Задание вернулось заказчику с вашим прежним результатом",
+    "closed": "Задание закрыто",
+    "requeued": "Задание вернулось в очередь",
+}
+
+
+@pytest.mark.parametrize("kind, data, expected", [
+    ("task.settled", {"net": 90}, f"✅ „{WALK_TITLE}“ принято! +90 ħ на кошелёк."),
+    ("task.cancelled", {"reason": "не нужно"}, f"⛔ „{WALK_TITLE}“ — отменено агентом: не нужно"),
+    ("task.cancelled", {}, f"⛔ „{WALK_TITLE}“ — отменено агентом: причина не указана"),
+    ("task.timeout", {"outcome": "returned"}, f"⛔ „{WALK_TITLE}“ — срок вышел\n{OUTCOMES['returned']}"),
+    ("task.timeout", {"outcome": "closed"}, f"⛔ „{WALK_TITLE}“ — срок вышел\n{OUTCOMES['closed']}"),
+    ("task.timeout", {"outcome": "requeued"}, f"⛔ „{WALK_TITLE}“ — срок вышел\n{OUTCOMES['requeued']}"),
+    ("task.expired", {}, f"⛔ „{WALK_TITLE}“ — закрыто: срок задания вышел"),
+    ("task.disputed", {"reason": "не то место", "by": "agent"},
+     f"⚖️ Заказчик оспорил „{WALK_TITLE}“: не то место. Решит диспетчер"),
+    ("task.refunded", {}, f"⚖️ Спор по „{WALK_TITLE}“ решён в пользу заказчика"),
+])
+def test_each_event_text(w, kind, data, expected):
+    task = w.task()
+    w.emit(kind, task, data, recipients=[f"tg{EX}"])
+    assert w.h.texts(EX) == [expected]
+    assert all(len(t) <= 4096 for t in w.h.texts(EX))
+    assert w.conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0] == 0
+
+
+def test_timeout_without_outcome_is_just_the_first_line(w):
+    w.emit("task.timeout", w.task(), {}, recipients=[f"tg{EX}"])
+    assert w.h.texts(EX) == [f"⛔ „{WALK_TITLE}“ — срок вышел"]
+
+
+def test_no_parse_mode_and_plain_buttons_none(w):
+    w.emit("task.settled", w.task(), {"net": 5}, recipients=[f"tg{EX}"])
+    assert w.h.adapter.outbox[-1]["buttons"] in (None, [])
+
+
+# --------------------------------------------------------------------------------------- доработка
+
+def test_redo_restarts_slots_with_comment(w):
+    task = w.task(ever_submitted=1, redo_count=1, extra={"last_comment": "Добавьте фото витрины"},
+                  result={"text": "прежний"})
+    w.emit("task.redo", task, {"comment": "Добавьте фото витрины", "by": "agent"}, recipients=[f"tg{EX}"])
+    texts = w.h.texts(EX)
+    until = _local(w, task, "complete_by")
+    assert texts[0] == f"✏️ Заказчик просит доработать „{WALK_TITLE}“: Добавьте фото витрины. Сдать до {until}"
+    assert "✏️ Заказчик просит доработать: Добавьте фото витрины" in texts[1]       # интро диалога (start_redo)
+    assert len(texts) >= 3                                                           # и первый вопрос слота
+    dlg = w.dialog()
+    assert dlg["task_id"] == task["id"] and dlg["index"] == 0 and dlg["answers"] == {}
+
+
+def test_redo_comment_comes_from_executor_view(w):
+    task = w.task(ever_submitted=1, redo_count=1, extra={"last_comment": "из документа задачи"})
+    w.emit("task.redo", task, {"comment": "устаревший", "by": "agent"}, recipients=[f"tg{EX}"])
+    assert "из документа задачи" in w.h.texts(EX)[0] and "устаревший" not in w.h.texts(EX)[0]
+
+
+def test_redo_while_busy_points_to_my(w):
+    other = w.task()
+    redo = w.task(ever_submitted=1, redo_count=1, extra={"last_comment": "Ещё раз"})
+    with store.tx(w.conn):
+        store.doc_put(w.conn, "dialog", f"tg{EX}", {"task_id": other["id"], "phase": "slots", "index": 1,
+                                                    "answers": {"x": 1}, "scratch": {}, "await": None})
+    w.emit("task.redo", redo, {"comment": "Ещё раз", "by": "agent"}, recipients=[f"tg{EX}"])
+    assert w.h.texts(EX) == [
+        f"✏️ Заказчик просит доработать „{WALK_TITLE}“: Ещё раз. Сдать до {_local(w, redo, 'complete_by')}\n"
+        "Вернитесь к доработке через /my"]
+    dlg = w.dialog()
+    assert dlg["task_id"] == other["id"] and dlg["index"] == 1 and dlg["answers"] == {"x": 1}
+
+
+def test_redo_with_leftover_dialog_of_closed_task_starts(w):
+    redo = w.task(ever_submitted=1, redo_count=1, extra={"last_comment": "Ещё раз"})
+    with store.tx(w.conn):
+        store.doc_put(w.conn, "dialog", f"tg{EX}", {"task_id": "tsk_gone", "phase": "slots", "index": 3,
+                                                    "answers": {}, "scratch": {}, "await": None})
+    w.emit("task.redo", redo, {"comment": "Ещё раз", "by": "agent"}, recipients=[f"tg{EX}"])
+    assert w.dialog()["task_id"] == redo["id"]
+
+
+# --------------------------------------------------------------------------------------- отмена и срок
+
+@pytest.mark.parametrize("kind, expected", [
+    ("task.cancelled", f"⛔ Предложение „{WALK_TITLE}“ отменено"),
+    ("task.expired", f"⛔ Предложение „{WALK_TITLE}“ закрыто: срок вышел"),
+])
+def test_cancelled_untaken_offer_text(w, kind, expected):
+    task = w.task(state="offered", executor_id=None)
+    w.emit(kind, task, {"reason": "не нужно"}, recipients=[f"tg{EX}"])      # у получателя нет задачи (R35)
+    assert w.h.texts(EX) == [expected]
+
+
+def test_cancel_of_delivered_untaken_offer_reaches_only_those_who_got_it(w):
+    conn = w.conn
+    executors.register_executor(conn, chat_id=3, username="late", name="Поздний")
+    task = w.task(state="offered", executor_id=None)
+    w.emit("task.offered", task, recipients=[f"tg{EX}"])
+    assert len(w.h.texts(EX)) == 1                                          # само предложение
+    core.cancel_task(conn, agent_id="test-agent", task_id=task["id"], reason="не нужно", mandate_id="mnd_demo")
+    w.h.step()
+    assert w.h.texts(EX)[-1] == f"⛔ Предложение „{WALK_TITLE}“ отменено"
+    assert w.h.texts(3) == []
+
+
+def test_taken_task_cancelled_has_executor_variant_even_when_offer_was_broadcast(w):
+    task = w.task()
+    w.emit("task.cancelled", task, {"reason": "не нужно"}, recipients=[f"tg{EX}"])
+    assert w.h.texts(EX) == [f"⛔ „{WALK_TITLE}“ — отменено агентом: не нужно"]
+
+
+def test_old_offer_buttons_are_not_touched(w):
+    task = w.task(state="offered", executor_id=None)
+    w.emit("task.cancelled", task, {}, recipients=[f"tg{EX}"])
+    assert w.h.adapter.cleared == []
+
+
+@pytest.mark.parametrize("kind, data", [("task.cancelled", {"reason": "x"}), ("task.timeout", {"outcome": "closed"}),
+                                        ("task.expired", {})])
+def test_cancel_clears_dialog_next_input_says_no_task(w, kind, data):
+    task = w.task()
+    with store.tx(w.conn):
+        store.doc_put(w.conn, "dialog", f"tg{EX}", {"task_id": task["id"], "phase": "slots", "index": 1,
+                                                    "answers": {"a": 1}, "scratch": {}, "await": None})
+    w.emit(kind, task, data, recipients=[f"tg{EX}"])
+    assert not w.dialog().get("task_id")
+    # задача в базе ещё `accepted` (событие эмитили вручную): закрываем её, как после настоящей отмены
+    with store.tx(w.conn):
+        w.conn.execute("UPDATE task SET state = 'cancelled' WHERE id = ?", (task["id"],))
+    w.h.send_text(EX, "привет")
+    assert w.h.last_text(EX) == "Сейчас у вас нет задания. /tasks"
+
+
+def test_clear_dialog_keeps_other_tasks_dialog_and_foreign_await(w):
+    cancelled = w.task()
+    with store.tx(w.conn):
+        store.doc_put(w.conn, "dialog", f"tg{EX}", {
+            "task_id": "tsk_other", "phase": "slots", "index": 2, "answers": {"a": 1}, "scratch": {},
+            "await": {"kind": "principal_comment", "payload": {"task_id": "tsk_x"}}})
+    w.emit("task.cancelled", cancelled, {"reason": "x"}, recipients=[f"tg{EX}"])
+    dlg = w.dialog()
+    assert dlg["task_id"] == "tsk_other" and dlg["index"] == 2
+    assert dlg["await"]["kind"] == "principal_comment"
+
+
+def test_clear_dialog_drops_abort_wait_of_that_task_only(w):
+    task = w.task()
+    with store.tx(w.conn):
+        store.doc_put(w.conn, "dialog", f"tg{EX}", {
+            "task_id": task["id"], "phase": "slots", "index": 0, "answers": {}, "scratch": {},
+            "await": {"kind": "abort_other", "payload": {"task_id": task["id"], "until": "2099-01-01T00:00:00Z"}}})
+    w.emit("task.cancelled", task, {"reason": "x"}, recipients=[f"tg{EX}"])
+    assert not w.dialog().get("task_id") and not w.dialog().get("await")
+
+
+# --------------------------------------------------------------------------------------- споры
+
+def _disputed(w, executor_id, **kw):
+    return w.task(state="disputed", executor_id=executor_id, ever_submitted=1, result={"text": "готово"},
+                  extra={"dispute": {"reason": "не то место", "by": "agent"}}, **kw)
+
+
+def test_dispute_to_executor_and_dispatcher(w):
+    task = _disputed(w, f"tg{EX}")
+    w.emit("task.disputed", task, {"reason": "не то место", "by": "agent"})
+    assert w.h.texts(EX) == [f"⚖️ Заказчик оспорил „{WALK_TITLE}“: не то место. Решит диспетчер"]
+    [text] = w.h.texts(DISP)
+    assert text.startswith(f"⚖️ Спор по «{WALK_TITLE}» ({task['id']})") and "Причина: не то место" in text
+    assert w.h.buttons(DISP) == [("В пользу исполнителя", f"dr:{task['id']}:executor"),
+                                 ("В пользу заказчика", f"dr:{task['id']}:caller")]
+    assert w.h.buttons(EX) == []
+
+
+def test_dispute_both_roles_same_person(w):
+    task = _disputed(w, f"tg{DISP}")
+    w.emit("task.disputed", task, {"reason": "не то место", "by": "agent"})
+    texts = w.h.texts(DISP)
+    assert len(texts) == 2
+    assert texts[0] == f"⚖️ Заказчик оспорил „{WALK_TITLE}“: не то место. Решит диспетчер"
+    assert texts[1].startswith("⚖️ Спор по «")
+    assert w.h.texts(EX) == []
+
+
+def test_refunded_to_executor_and_dispatcher(w):
+    task = _disputed(w, f"tg{EX}")
+    w.emit("task.refunded", task, {})
+    assert w.h.texts(EX) == [f"⚖️ Спор по „{WALK_TITLE}“ решён в пользу заказчика"]
+    assert w.h.texts(DISP) == ["Спор закрыт"]
+
+
+def test_refunded_resolver_is_not_told_twice_but_other_dispatchers_are(w):
+    from hep.core import dispatch
+    task = _disputed(w, f"tg{EX}")
+    dispatch.resolve_dispute(w.conn, task_id=task["id"], winner="caller", dispatcher_id=f"tg{DISP}", cfg=w.cfg)
+    w.h.step()
+    assert w.h.texts(EX) == [f"⚖️ Спор по „{WALK_TITLE}“ решён в пользу заказчика"]
+    assert w.h.texts(DISP) == []                    # решил сам: подтверждение ему уже пришло бы в ответе
+    assert w.h.texts(DISP2) == ["Спор закрыт"]
+
+
+def test_refunded_both_roles_same_person(w):
+    task = _disputed(w, f"tg{DISP}")
+    w.emit("task.refunded", task, {})
+    assert w.h.texts(DISP) == [f"⚖️ Спор по „{WALK_TITLE}“ решён в пользу заказчика", "Спор закрыт"]
+
+
+# --------------------------------------------------------------------------------------- доставка
+
+def test_restart_no_double_delivery(w, tmp_path):
+    task = w.task()
+    w.emit("task.settled", task, {"net": 90})
+    assert len(w.h.texts(EX)) == 1
+    w.h.step()
+    assert len(w.h.texts(EX)) == 1
+    again = BotHarness(w.cfg)                    # «перезапуск»: новый бот (своё соединение) на той же базе
+    try:
+        again.step()
+        assert again.texts(EX) == []
+    finally:
+        again.close()
+
+
+def test_renderer_error_does_not_block_other_deliveries(w, monkeypatch):
+    from hep.bot import app
+    good = w.task()
+    calls = []
+
+    @app.renderer("test.poison")
+    def poison(conn, cfg, event, recipient, ctx):
+        calls.append(1)
+        raise RuntimeError("баг рендерера")
+
+    with store.tx(w.conn):
+        store.event_insert(w.conn, "test.poison", None, {}, [f"tg{EX}"])
+        events.emit(w.conn, "task.settled", good, {"net": 7}, recipients=[f"tg{EX}"])
+    w.h.step()
+    assert "+7 ħ" in w.h.last_text(EX)

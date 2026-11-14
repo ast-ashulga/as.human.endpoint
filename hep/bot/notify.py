@@ -22,12 +22,12 @@
 import logging
 import re
 
-from hep import core, store
-from hep.bot import app, executor
+from hep import clock, core, store
+from hep.bot import app, dialog, dispatcher, executor
 from hep.bot.adapter import Incoming
 from hep.bot.app import MAX_TEXT, Ctx, renderer
 from hep.bot.telegram import TelegramError, TelegramNetworkError
-from hep.core import executors
+from hep.core import _task, executors
 from hep.errors import HepError
 
 log = logging.getLogger("hep.bot")
@@ -68,6 +68,42 @@ def render_offered(conn, cfg, event, recipient, ctx):
              executor.offer_buttons(view["task_id"]), [])]
 
 
+def _task_of(conn, task_id) -> dict | None:
+    if not task_id:
+        return None
+    with store.tx(conn):
+        return _task.load(conn, task_id)
+
+
+def _local(cfg, iso) -> str:
+    return clock.fmt_local(clock.parse_iso(iso), cfg.tz) if iso else "—"
+
+
+def _clear_dialog(conn, recipient: str, task_id) -> None:
+    """«Очистить диалог» (R32): документ диалога сбрасывается, только если он про эту задачу; чужое ожидание текста
+    (`await`) остаётся, кроме ожидания причины отказа именно от этой задачи. `dialog.py` не трогаем."""
+    if not task_id:
+        return
+    with store.tx(conn):
+        cur = store.doc_get(conn, "dialog", recipient)
+        if not cur:
+            return
+        wait = cur.get("await")
+        stale_wait = (isinstance(wait, dict) and wait.get("kind") == "abort_other"
+                      and (wait.get("payload") or {}).get("task_id") == task_id)
+        if cur.get("task_id") == task_id:
+            store.doc_put(conn, "dialog", recipient, {"await": None if stale_wait else wait})
+        elif stale_wait:
+            cur["await"] = None
+            store.doc_put(conn, "dialog", recipient, cur)
+
+
+def _untaken_for(conn, event, recipient: str) -> bool:
+    """Предложение, которое получатель не брал (R35): у задачи есть строка в базе, и исполнитель — не он."""
+    task = _task_of(conn, event["task_id"])
+    return task is not None and task.get("executor_id") != recipient
+
+
 @renderer("task.settled")
 def render_settled(conn, cfg, event, recipient, ctx):
     net = (event.get("data") or {}).get("net")
@@ -76,8 +112,92 @@ def render_settled(conn, cfg, event, recipient, ctx):
 
 @renderer("task.cancelled")
 def render_cancelled(conn, cfg, event, recipient, ctx):
+    title = _title(conn, event["task_id"])
+    if _untaken_for(conn, event, recipient):
+        return [(_clip(f"⛔ Предложение „{title}“ отменено"), None, [])]
     reason = (event.get("data") or {}).get("reason") or "причина не указана"
-    return [(_clip(f"⛔ „{_title(conn, event['task_id'])}“ — отменено агентом: {reason}"), None, [])]
+    _clear_dialog(conn, recipient, event["task_id"])
+    return [(_clip(f"⛔ „{title}“ — отменено агентом: {reason}"), None, [])]
+
+
+@renderer("task.expired")
+def render_expired(conn, cfg, event, recipient, ctx):
+    title = _title(conn, event["task_id"])
+    if _untaken_for(conn, event, recipient):
+        return [(_clip(f"⛔ Предложение „{title}“ закрыто: срок вышел"), None, [])]
+    _clear_dialog(conn, recipient, event["task_id"])
+    return [(_clip(f"⛔ „{title}“ — закрыто: срок задания вышел"), None, [])]
+
+
+@renderer("task.timeout")
+def render_timeout(conn, cfg, event, recipient, ctx):
+    text = f"⛔ „{_title(conn, event['task_id'])}“ — срок вышел"
+    outcome = executor.ABORT_OUTCOMES.get((event.get("data") or {}).get("outcome"))
+    _clear_dialog(conn, recipient, event["task_id"])
+    return [(_clip(f"{text}\n{outcome}" if outcome else text), None, [])]
+
+
+def _busy_with_other(ctx, task_id) -> bool:
+    """Идёт диалог по другой взятой задаче этого исполнителя (как в `executor.on_my`, R54): её не сбиваем."""
+    other = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("task_id")
+    if not other or other == task_id:
+        return False
+    return any(v["task_id"] == other and v["state"] == "accepted" for v in core.my_tasks(ctx.conn, ctx.executor["id"]))
+
+
+@renderer("task.redo")
+def render_redo(conn, cfg, event, recipient, ctx):
+    """Уведомление, затем слоты заново (`dialog.start_redo`, он шлёт через `ctx`, поэтому уведомление тоже уходит через
+    `ctx.reply`, чтобы порядок сохранился, а рендерер возвращает пустой список). Занят другим заданием — одно сообщение
+    с отсылкой к /my. Комментарий — из `executor_view['redo_comment']` (R43)."""
+    task_id = event["task_id"]
+    view = core.executor_view(conn, task_id)
+    comment = view.get("redo_comment") or (event.get("data") or {}).get("comment") or "без комментария"
+    notice = (f"✏️ Заказчик просит доработать „{view['title'] or 'Задание'}“: {comment}. "
+              f"Сдать до {_local(cfg, view.get('complete_by'))}")
+    if _busy_with_other(ctx, task_id):
+        return [(_clip(f"{notice}\nВернитесь к доработке через /my"), None, [])]
+    ctx.reply(notice)
+    dialog.start_redo(ctx, task_id, comment)
+    return []
+
+
+@renderer("task.disputed")
+def render_disputed(conn, cfg, event, recipient, ctx):
+    """Исполнителю — уведомление, диспетчеру — сообщение с кнопками (`dispatcher.dispute_message`); человек в двух
+    ролях получает оба."""
+    task = _task_of(conn, event["task_id"])
+    if task is None:
+        return []
+    out = []
+    if task.get("executor_id") == recipient:
+        reason = ((event.get("data") or {}).get("reason")
+                  or ((task.get("extra") or {}).get("dispute") or {}).get("reason") or "причина не указана")
+        out.append((_clip(f"⚖️ Заказчик оспорил „{_title(conn, task['id'])}“: {reason}. Решит диспетчер"), None, []))
+    if ctx.is_dispatcher:
+        text, buttons = dispatcher.dispute_message(ctx, task)
+        out.append((_clip(text), buttons or None, []))
+    return out
+
+
+def _resolved_by(task: dict, recipient: str) -> bool:
+    """Спор решил сам получатель (последний переход в истории — его, `actor` = id диспетчера): подтверждение он уже
+    получил в ответе на кнопку или /resolve, «Спор закрыт» ему не дублируем."""
+    history = task.get("history") or []
+    return bool(history) and history[-1].get("actor") == recipient
+
+
+@renderer("task.refunded")
+def render_refunded(conn, cfg, event, recipient, ctx):
+    task = _task_of(conn, event["task_id"])
+    if task is None:
+        return []
+    out = []
+    if task.get("executor_id") == recipient:
+        out.append((_clip(f"⚖️ Спор по „{_title(conn, task['id'])}“ решён в пользу заказчика"), None, []))
+    if ctx.is_dispatcher and not _resolved_by(task, recipient):
+        out.append(("Спор закрыт", None, []))
+    return out
 
 
 # --- доставка ---------------------------------------------------------------------------------------------------------
