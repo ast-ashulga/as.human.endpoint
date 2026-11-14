@@ -232,6 +232,55 @@ def test_cancelled_taken_executor_not_filtered_by_excluded(env, kind):
     assert deliveries(conn, kind) == ["tg2"]
 
 
+def _mark_delivered_kind(conn, task_id, kind, recipient):
+    rows = conn.execute("SELECT d.event_id FROM event_delivery d JOIN events e ON e.id = d.event_id "
+                        "WHERE e.kind = ? AND e.task_id = ? AND d.recipient = ?", (kind, task_id, recipient)).fetchall()
+    with store.tx(conn):
+        for row in rows:
+            store.mark_delivered(conn, row["event_id"], recipient)
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_pending_goes_to_dispatchers_with_delivered_pending(env, kind):
+    """R88: задача не дошла до `offered` (была в `pending`) — отмена/истечение диспетчерам, которым доставлено её
+    `task.pending`; недоставленное `task.pending` и `task.pending` чужой задачи не в счёт."""
+    cfg, conn = env
+    reg(conn, 2, "d2", ["dev.qa"])
+    cfg2 = replace(cfg, dispatchers=("disp", "d2"))
+    task = make_task(conn, template_ref=QA, state="pending")
+    other = make_task(conn, template_ref=QA, state="pending")
+    data = {"reason": "r"} if kind == "task.cancelled" else {}
+    emit(conn, "task.pending", task, cfg=cfg2)                      # tg1, tg2: в очереди
+    emit(conn, "task.pending", other, cfg=cfg2)
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg2)) == []
+    _mark_delivered_kind(conn, task["id"], "task.pending", "tg1")
+    _mark_delivered_kind(conn, other["id"], "task.pending", "tg2")
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg2)) == ["tg1"]
+    _mark_delivered_kind(conn, task["id"], "task.pending", "tg2")
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg2)) == ["tg1", "tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_after_offered_ignores_pending_recipients(env, kind):
+    """R88 только для задачи без доставленного `task.offered`: после рассылки предложения — прежнее правило R40."""
+    cfg, conn = env
+    reg(conn, 2, "a", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="offered")
+    emit(conn, "task.pending", task, cfg=cfg)
+    emit(conn, "task.offered", task, recipients=["tg2"], cfg=cfg)
+    _mark_delivered_kind(conn, task["id"], "task.pending", "tg1")
+    _mark_delivered_kind(conn, task["id"], "task.offered", "tg2")
+    assert _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg)) == ["tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_pending_without_delivered_pending_has_no_recipients(env, kind):
+    """R88: без доставленного `task.pending` (и без `task.offered`) получателей нет."""
+    cfg, conn = env
+    task = make_task(conn, template_ref=QA, state="pending")
+    assert _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg)) == []
+
+
 # ---------------------------------------------------------------------------------------------- R76: принципал
 
 PRINCIPAL_KINDS = ["task.redo", "task.settled", "task.disputed", "task.refunded"]

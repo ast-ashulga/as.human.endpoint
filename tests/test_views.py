@@ -478,7 +478,7 @@ def test_wallet_view_r78(db):
     cfg, conn = db
     executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
     executors.register_executor(conn, chat_id=3, username="bob", name="Боб")
-    assert hep.core.wallet_view(conn, "tg2") == {"balance": 0, "pending": 0, "movements": []}
+    assert hep.core.wallet_view(conn, "tg2") == {"balance": 0, "pending": 0, "disputed": 0, "movements": []}
     paid = mk(conn, cfg, state="settled", executor_id="tg2")
     with store.tx(conn):
         haatpay.mint(conn, "executor:tg2", 7, "Подарок")
@@ -492,7 +492,9 @@ def test_wallet_view_r78(db):
     mk(conn, cfg, state="offered")                                          # не взята
     w = hep.core.wallet_view(conn, "tg2")
     assert w["balance"] == 7 + int(net)
-    assert w["pending"] == sum(t["terms"]["net_to_executor"] for t in (acc, sub, dis))
+    assert w["pending"] == sum(t["terms"]["net_to_executor"] for t in (acc, sub))      # R89: спор не в «придёт»
+    assert w["disputed"] == dis["terms"]["net_to_executor"] > 0                        # R89: отдельное поле
+    assert set(w) == {"balance", "pending", "disputed", "movements"}
     first, second = w["movements"]                                          # новые сверху
     assert first == {"amount": int(net), "title": WALK_TITLE, "memo": first["memo"], "at": first["at"]}
     assert first["memo"] and first["at"]
