@@ -4,10 +4,10 @@ title: Бот — диспетчер (одобрение черновиков, �
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T12, T33, T24, T26]
 files: [hep/bot/dispatcher.py, tests/test_dispatcher_bot.py]
 verify: pytest -q tests/test_dispatcher_bot.py

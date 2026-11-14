@@ -52,3 +52,5 @@
 - 2026-11-14  T50 impl done 4bf2696 (804/1 failed: test_mcp_skeleton::test_no_dispatcher_tools, пропущен в R22) → R52, fix round 1.
 - 2026-11-14  T51 fix 1 79bf6eb (788 passed; R51) → ревью. Выдана T22 opus-impl.
 - 2026-11-14  T44 impl done e250641 (803 passed) → ревью; R41a (agent_id через _task.load). Выдана T43 sonnet-impl.
+- 2026-11-14  T33 ревью (sonnet): Approved; слит, done. Отложено T33: apply_due до проверки состояния откатывается вместе с ошибкой (самоисправляется); deprecate — преемник только на существование; _find использует приватный templates._semver; list_executors отдаёт полный документ — бот T45 не должен пересылать его не-диспетчерам.
+- 2026-11-14  T50 fix 1 548f3c3 (806 passed; R52) → ревью. Выдана T45 sonnet-impl.

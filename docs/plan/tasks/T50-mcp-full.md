@@ -4,7 +4,7 @@ title: MCP-сервер — все десять инструментов, ожи
 wave: 2
 stage: 4
 lane: mcp
-status: in_progress
+status: review
 model: sonnet
 advisor: false
 owner: sonnet-impl
