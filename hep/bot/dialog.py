@@ -2,11 +2,17 @@
 показывает сводку и сдаёт результат через core.submit ровно один раз.
 
 Состояние — `doc('dialog', executor_id)` (переживает перезапуск, §8 контракта):
-    {task_id, phase: 'slots' | 'summary', index, answers, scratch, await}
+    {task_id, phase: 'slots' | 'summary', index, answers, scratch, prev, await}
 `index` — номер текущего слота среди активных (`slots.active_slots` по уже данным ответам); он же `slot_idx` в
 `callback_data`. `scratch[имя слота]` — то, что слот положил в `state`; пустое не хранится. Поле `await` принадлежит
 `Ctx.expect_text` (T10) — движок его только сохраняет, в том числе при старте и рестарте диалога (R57: ожидание
 другой роли не теряется); старт снимает лишь `abort_other` той же задачи.
+
+Доработка (R75): `prev` — прежний результат (`executor_view["previous_result"]`, `{}` вне доработки), берётся при
+старте диалога любым путём (`start`, `start_redo`, `resume`) и живёт в документе до сдачи. Слоту с прежним ответом
+движок кладёт в `task["previous"] = {value, text: "Было: …", keep: [кнопка kp:<task_id>:<idx>]}`; кнопка «↩️ Оставить
+как было» (`kp`, регистрирует этот модуль) записывает прежнее значение без проверки (её сделает core.submit).
+Необязательные хуки слот-модуля: `can_keep(state) -> bool` (кнопка ещё актуальна), `on_keep(ctx, slot, value)`.
 
 Авторизация (R17/R19): диалог принадлежит исполнителю, чей это документ; на каждый ввод и каждую кнопку задание
 перепроверяется через `core.my_tasks` (только свои, `accepted`) — чужому и закрытому заданию текст не показывается.
@@ -30,7 +36,7 @@ from hep import clock, core, slots, store
 from hep.bot.adapter import InButton, InLocation
 from hep.bot import app
 from hep.bot.app import callback
-from hep.bot.slot_ui import one_line
+from hep.bot.slot_ui import one_line, slot_label
 from hep.errors import HepError
 from hep.slots import SlotError
 
@@ -41,12 +47,16 @@ TEXT_SUMMARY_HINT = "Нажмите „Сдать“ или „Заново“"
 TEXT_STALE = "Это уже неактуально"
 TEXT_UNAVAILABLE = "Задание уже недоступно"
 TEXT_ALREADY_SUBMITTED = "Задание уже сдано"
+TEXT_DISPUTED = "Задание на рассмотрении у диспетчера"
 TEXT_CANT_SKIP = "Этот вопрос нельзя пропустить"
 TEXT_AGAIN = "↩️ Начнём заново"
 TEXT_CONFIRM = "Нажимая „Сдать“, вы подтверждаете, что сделали это сами и ничего не нарушили"
 TEXT_SUBMITTED = ("📤 Сдано! Заказчик проверит до {review_by}; если не успеет — результат примется автоматически. "
                   "Награду пришлю сюда")
 TEXT_REDO = "✏️ Заказчик просит доработать: {comment}"
+TEXT_UNTIL = "⏰ Сдать до {until}"
+TEXT_WAS = "Было: {summary}"
+KEEP_LABEL = "↩️ Оставить как было"
 TEXT_TAKEN = "✅ Задание у вас в работе."
 TEXT_WAITING = "Жду {what} по „{title}“ — ✖️ Отмена"
 TEXT_UNSUPPORTED = ("Слот «{name}» типа {type} бот пока не умеет, так что это задание здесь не выполнить. "
@@ -75,7 +85,7 @@ SLOT_UI: dict = _load_slot_ui()
 
 # --- документ диалога ------------------------------------------------------------------------------------------------
 
-_KEYS = ("task_id", "phase", "index", "answers", "scratch")
+_KEYS = ("task_id", "phase", "index", "answers", "scratch", "prev")
 
 
 def _get(conn, executor_id) -> dict | None:
@@ -87,14 +97,14 @@ def _get(conn, executor_id) -> dict | None:
     data.setdefault("index", 0)
     data.setdefault("answers", {})
     data.setdefault("scratch", {})
-    return data
+    return data                                      # `prev` — в _resolve: старый документ без него берёт его из вида
 
 
 def _save(ctx, dlg: dict) -> None:
     """Слить поля диалога в документ, не трогая `await` (им владеет Ctx.expect_text)."""
     with store.tx(ctx.conn):
         cur = store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}
-        cur.update({k: dlg[k] for k in _KEYS})
+        cur.update({k: dlg[k] for k in _KEYS if k in dlg})
         cur.setdefault("await", None)
         store.doc_put(ctx.conn, "dialog", ctx.executor["id"], cur)
 
@@ -170,9 +180,13 @@ def _resolve(ctx, task_id=None) -> tuple[dict, dict]:
     if task_id is not None and dlg["task_id"] != task_id:
         raise _Stop(TEXT_STALE)
     view = next((v for v in _my_tasks(ctx) if v["task_id"] == dlg["task_id"]), None)
-    if view is None or view["state"] == "submitted":
+    if view is None or view["state"] != "accepted":          # R86: продолжаем только `accepted`
         _forget(ctx.conn, ctx.executor["id"])
-        raise _Stop(TEXT_ALREADY_SUBMITTED if view else TEXT_UNAVAILABLE, forgot=True)
+        state = view["state"] if view else None
+        text = {"submitted": TEXT_ALREADY_SUBMITTED, "disputed": TEXT_DISPUTED}.get(state, TEXT_UNAVAILABLE)
+        raise _Stop(text, forgot=True)
+    if not isinstance(dlg.get("prev"), dict):                 # диалог начат до T52: прежний результат — из вида
+        dlg["prev"] = _previous_of(view)
     return dlg, view
 
 
@@ -194,9 +208,35 @@ def _resolve_or_begin(ctx) -> tuple[dict, dict] | None:
     return None
 
 
-def _with_progress(view: dict, idx: int, active: list[dict]) -> dict:
+def _previous_of(view: dict) -> dict:
+    prev = view.get("previous_result")
+    return copy.deepcopy(prev) if isinstance(prev, dict) else {}
+
+
+def _prev_value(dlg: dict, slot: dict):
+    return (dlg.get("prev") or {}).get(slot["name"])
+
+
+def _short(slot: dict, value) -> str:
+    ui = SLOT_UI.get(slot["type"])
+    try:
+        return ui.summary(slot, value) if ui else str(value)
+    except Exception:                                        # прежний ответ странной формы — не роняем показ слота
+        log.warning("слот %r: не удалось кратко показать прежний ответ", slot["name"], exc_info=True)
+        return one_line(str(value), 60)
+
+
+def _with_progress(view: dict, idx: int, active: list[dict], dlg: dict | None = None) -> dict:
+    """Вид задачи для слот-модуля: + `progress`, а в доработке — `previous` текущего слота (R75)."""
     task = dict(view)
     task["progress"] = {"k": idx + 1, "n": len(active)}
+    task.pop("previous", None)
+    if dlg is not None and idx < len(active):
+        value = _prev_value(dlg, active[idx])
+        if value is not None:
+            task["previous"] = {"value": copy.deepcopy(value),
+                                "text": TEXT_WAS.format(summary=_short(active[idx], value)),
+                                "keep": [(KEEP_LABEL, f"kp:{view['task_id']}:{idx}")]}
     return task
 
 
@@ -210,20 +250,20 @@ def _unsupported(ctx, slot: dict) -> None:
 
 
 def _intro(ctx, view: dict, header: str | None) -> str:
-    lines = [header or TEXT_TAKEN, "", f"📋 {view['title']}", view["brief"]]
+    """Интро диалога. Доработка (R80): шапка «✏️ Заказчик просит доработать: …» и сразу под ней срок; в конце срок
+    не повторяется."""
+    until = TEXT_UNTIL.format(until=_fmt(ctx, view["complete_by"])) if view.get("complete_by") else None
+    lines = [header or TEXT_TAKEN]
+    if header and until:
+        lines.append(until)
+    lines += ["", f"📋 {view['title']}", view["brief"]]
     if view.get("prohibited"):
         lines.append("🚫 Нельзя: " + "; ".join(view["prohibited"]))
     if view.get("net") is not None:
         lines.append(f"💰 Вам дойдёт: {view['net']} ħ")
-    if view.get("complete_by"):
-        lines.append(f"⏰ Сдать до {_fmt(ctx, view['complete_by'])}")
+    if until and not header:
+        lines.append(until)
     return "\n".join(lines)
-
-
-def _summary_label(slot: dict) -> str:
-    """Подпись слота в сводке: первая строка prompt, не длиннее 40 знаков («…» при обрезке); пустой prompt — имя."""
-    first = (slot.get("prompt") or "").strip().split("\n")[0]
-    return one_line(first, 40) if first else slot["name"]
 
 
 def _summary(view: dict, dlg: dict) -> tuple[str, list]:
@@ -235,7 +275,7 @@ def _summary(view: dict, dlg: dict) -> tuple[str, list]:
             text = ui.summary(slot, dlg["answers"][name]) if ui else str(dlg["answers"][name])
         else:
             text = "—"
-        lines.append(f"• {_summary_label(slot)}: {text}")
+        lines.append(f"• {slot_label(slot)}: {text}")
     lines += ["", TEXT_CONFIRM]
     task_id = view["task_id"]
     return "\n".join(lines), [[("📤 Сдать", f"sub:{task_id}"), ("↩️ Заново", f"rst:{task_id}")]]
@@ -259,7 +299,7 @@ def _show(ctx, dlg: dict, view: dict) -> None:
     if ui is None:
         return _unsupported(ctx, slot)
     state = _state_of(dlg, slot["name"])
-    ui.ask(ctx, _with_progress(view, dlg["index"], active), slot, dlg["index"], state)
+    ui.ask(ctx, _with_progress(view, dlg["index"], active, dlg), slot, dlg["index"], state)
     _keep_state(dlg, slot["name"], state)
     _save(ctx, dlg)
 
@@ -269,7 +309,7 @@ def _begin(ctx, view: dict, header: str | None = None) -> None:
     отказа («Другое») от этой же задачи. Живое чужое ожидание — в конце одна строка-напоминание с его «✖️ Отмена»
     (R63a): следующий текст уйдёт ему, а не в слот."""
     task_id = view["task_id"]
-    dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}}
+    dlg = {"task_id": task_id, "phase": "slots", "index": 0, "answers": {}, "scratch": {}, "prev": _previous_of(view)}
     with store.tx(ctx.conn):
         wait = (store.doc_get(ctx.conn, "dialog", ctx.executor["id"]) or {}).get("await")
         if (isinstance(wait, dict) and wait.get("kind") == "abort_other"
@@ -314,7 +354,10 @@ def start(ctx, task_id) -> None:
 
 
 def start_redo(ctx, task_id, comment) -> None:
-    """То же, что start, с заголовком «✏️ Заказчик просит доработать: …» (T46/T43)."""
+    """То же, что start, с шапкой «✏️ Заказчик просит доработать: <комментарий>» и сроком под ней (R80): когда диалог
+    стартует сразу, это единственное сообщение о доработке. Комментарий вставляется как есть — без своей точки.
+    Прежние ответы предлагаются на каждом слоте (R75)."""
+    comment = str(comment or "").strip() or "без комментария"
     _start(ctx, task_id, TEXT_REDO.format(comment=comment))
 
 
@@ -349,6 +392,10 @@ def _apply(ctx, dlg: dict, view: dict, slot: dict, status: str, value) -> None:
         dlg["answers"][name] = value
     else:
         raise ValueError(f"слот {name!r}: handle вернул неизвестный статус {status!r}")
+    _next(ctx, dlg, view, name)
+
+
+def _next(ctx, dlg: dict, view: dict, name: str) -> None:
     dlg["scratch"].pop(name, None)
     dlg["index"] += 1
     _clear_buttons(ctx)
@@ -361,7 +408,7 @@ def _run_slot(ctx, dlg: dict, view: dict, slot: dict) -> None:
         return _unsupported(ctx, slot)
     active = slots.active_slots(view["slots"], dlg["answers"])
     state = _state_of(dlg, slot["name"])
-    status, value = ui.handle(ctx, _with_progress(view, dlg["index"], active), slot, dlg["index"], state, ctx.ev)
+    status, value = ui.handle(ctx, _with_progress(view, dlg["index"], active, dlg), slot, dlg["index"], state, ctx.ev)
     _keep_state(dlg, slot["name"], state)
     _apply(ctx, dlg, view, slot, status, value)
 
@@ -444,6 +491,26 @@ def on_skip(ctx) -> None:
     if not slot.get("optional"):
         raise _Stop(TEXT_CANT_SKIP, clear_buttons=False)
     _apply(ctx, dlg, view, slot, "skip", None)
+
+
+@callback("kp")
+@_guarded
+def on_keep(ctx) -> None:
+    """`kp:<task_id>:<idx>` — «↩️ Оставить как было» (R75): прежний ответ слота без новой проверки, дальше. Нет
+    прежнего ответа, слот уже начат заново (`can_keep`) или кнопка от другого шага — «Это уже неактуально»."""
+    dlg, view, slot = _slot_button(ctx)
+    if len(ctx.ev.data.split(":")) != 3:
+        raise _Stop(TEXT_STALE)
+    value = _prev_value(dlg, slot)
+    ui = SLOT_UI.get(slot["type"])
+    can_keep = getattr(ui, "can_keep", None)
+    if value is None or ui is None or (can_keep and not can_keep(_state_of(dlg, slot["name"]))):
+        raise _Stop(TEXT_STALE)
+    dlg["answers"][slot["name"]] = copy.deepcopy(value)
+    on_kept = getattr(ui, "on_keep", None)
+    if on_kept:
+        on_kept(ctx, slot, value)
+    _next(ctx, dlg, view, slot["name"])
 
 
 @callback("rst")
