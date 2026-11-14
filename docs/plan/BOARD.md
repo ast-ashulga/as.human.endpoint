@@ -23,16 +23,15 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟦 | T66 | [Приёмочный тест №17 — MCP по stdio целиком](tasks/T66-ac-mcp.md) | sonnet | T50, T40, T21, T41 | — |
 | 🟦 | T67 | [Тесты этапа 5 — флаги выключены, стартовые шаблоны, граница доверия](tasks/T67-ac-config.md) | haiku | T51, T50 | — |
 
-## 🟨 В работе (1)
+## 🟨 В работе (0)
+
+—
+
+## 🟪 На ревью (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
-
-## 🟪 На ревью (1)
-
-| | id | Задача | Модель | Зависит от | Исполнитель |
-| --- | --- | --- | --- | --- | --- |
+| 🟪 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
 | 🟪 | T45 | [Бот — диспетчер (одобрение черновиков, шаблоны, навыки, споры)](tasks/T45-dispatcher-bot.md) | sonnet | T12, T33, T24, T26 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
@@ -72,7 +71,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- | --- | --- | --- | --- |
 | ✅ | T20 | [Мандат — полный порядок проверок, ledger, get_mandate](tasks/T20-mandate.md) | sonnet | T13 | sonnet-impl |
 | ✅ | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | opus-impl |
-| 🟨 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
+| 🟪 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | opus-impl |
 | ✅ | T23 | [Жизненный цикл на стороне исполнителя — take, hide, abort, переназначение, отмена](tasks/T23-lifecycle.md) | opus + advisor | T13, T20 | opus-impl |
 | ✅ | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
 | ✅ | T25 | [События — получатели для всех видов](tasks/T25-events.md) | sonnet | T13 | sonnet-impl |
@@ -324,7 +323,7 @@ flowchart LR
   style T14 fill:#c8f7c5
   style T20 fill:#c8f7c5
   style T21 fill:#c8f7c5
-  style T22 fill:#fff3b0
+  style T22 fill:#e6d4ff
   style T23 fill:#c8f7c5
   style T24 fill:#c8f7c5
   style T25 fill:#c8f7c5

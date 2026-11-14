@@ -66,3 +66,4 @@
 - 2026-11-14  T43 слит (986 passed). T22 impl done 6744a74 (859 passed, advisor да) → R55 (sweep логирует и продолжает), fix round 1. В финальную волну исправлений (lifecycle, T23): истечение work_by без сдачи идёт timeout → requeue → expire — исполнитель получает outcome 'requeued' и пишется мёртвый task.offered; должно быть сразу 'closed'/expire.
 - 2026-11-14  T45 impl done 63df279 (908 passed; R50, R54) → ревью.
 - 2026-11-14  T21 ревью (opus): Approved; слит, done. В финальную волну: allow_drafts проверять до resolve_inline (сейчас bad_template/template_rejected вместо drafts_denied); route_to неверного формата → bad_input; terms.lenient не виден агенту (terms_view, T26).
+- 2026-11-14  T22 fix 1 370a52c (860 passed; R55) → ревью opus.
