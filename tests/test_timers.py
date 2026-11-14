@@ -184,6 +184,22 @@ def test_timeout_during_redo_returns_submitted(env):
     assert event_data(conn, t["id"], "task.timeout") == [{"outcome": "returned"}]
 
 
+def test_timeout_during_redo_emits_submitted_to_principal(tmp_path, frozen_clock, monkeypatch):
+    """R87: таймаут доработки возвращает задачу в `submitted` и эмитит `task.submitted` принципалу (порядок:
+    `task.submitted`, затем `task.timeout` исполнителю — оба в той же транзакции)."""
+    cfg, conn = init_db(tmp_path, principal_tg="@boss")
+    hep_env(monkeypatch, cfg)
+    for chat, name in ((2, "u2"), (5, "boss")):
+        executors.register_executor(conn, chat_id=chat, username=name, name=name)
+    t = mk(conn, cfg, state="accepted", executor_id="tg2", ever_submitted=1, redo_count=1, result=RESULT)
+    clock.advance(timedelta(hours=12))
+    assert apply(conn, t["id"]) == 1
+    assert kinds(conn, t["id"]) == ["task.submitted", "task.timeout"]
+    assert recipients(conn, t["id"], "task.submitted") == ["tg5"]
+    assert recipients(conn, t["id"], "task.timeout") == ["tg2"]
+    assert load(conn, t["id"])["state"] == "submitted"
+
+
 def test_redo_not_submitted_by_deadline_auto_settles(env):
     """R46(b): `accepted` с прежним результатом и `now >= deadline_at` (complete_by не задан) → `review.auto_settle`."""
     cfg, conn = env

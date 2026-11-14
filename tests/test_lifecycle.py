@@ -203,6 +203,42 @@ def test_abort_during_redo_returns_submitted_no_more_redo(env):
     assert events_of(conn, tid, "task.expired") == [] and events_of(conn, tid, "task.offered") == []
 
 
+def test_abort_during_redo_emits_submitted_to_principal(tmp_path, frozen_clock, monkeypatch):
+    """R87: возврат в `submitted` с прежним результатом эмитит `task.submitted` принципалу (как обычная сдача)
+    в той же транзакции; состояние и деньги не меняются."""
+    cfg, conn = init_db(tmp_path, principal_tg="@boss")
+    hep_env(monkeypatch, cfg)
+    for chat, name in ((2, "u2"), (5, "boss")):
+        executors.register_executor(conn, chat_id=chat, username=name, name=name)
+    t0 = mk(conn, cfg, "accepted", executor_id="tg2", ever_submitted=1, redo_count=0, result=OLD_RESULT)
+    before = bal(conn)
+    assert abort(conn, executor_id="tg2", task_id=t0["id"], reason="не успеваю", cfg=cfg) == "returned"
+    [ev] = events_of(conn, t0["id"], "task.submitted")
+    assert recipients(conn, ev["id"]) == ["tg5"]
+    task_kinds = [e["kind"] for e in events_of(conn, t0["id"]) if e["kind"].startswith("task.")]
+    assert task_kinds == ["task.aborted", "task.submitted"]
+    assert load(conn, t0["id"])["state"] == "submitted" and bal(conn) == before
+
+
+def test_abort_during_redo_without_principal_has_no_recipients(env):
+    """R87: получатели как у обычной сдачи — принципала нет (не писал боту), доставок нет, событие есть."""
+    cfg, conn = env
+    t0 = mk(conn, cfg, "accepted", executor_id="tg2", ever_submitted=1, redo_count=0, result=OLD_RESULT)
+    assert abort(conn, executor_id="tg2", task_id=t0["id"], reason="не успеваю", cfg=cfg) == "returned"
+    [ev] = events_of(conn, t0["id"], "task.submitted")
+    assert recipients(conn, ev["id"]) == []
+
+
+def test_requeue_and_close_paths_emit_no_submitted(env):
+    """R87 только для `returned`: отказ без прежнего результата (requeued / closed) `task.submitted` не эмитит."""
+    cfg, conn = env
+    tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    assert abort(conn, executor_id="tg2", task_id=tid, reason="не могу", cfg=cfg) == "requeued"
+    routed = mk(conn, cfg, "accepted", executor_id="tg2", route_to="@u2")["id"]
+    assert abort(conn, executor_id="tg2", task_id=routed, reason="не моё", cfg=cfg) == "closed"
+    assert events_of(conn, tid, "task.submitted") == [] and events_of(conn, routed, "task.submitted") == []
+
+
 # ---------------------------------------------------------------------------------------------- timeout
 
 def test_timeout_requeue_notifies_executor(env):

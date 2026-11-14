@@ -16,7 +16,7 @@ from hep.errors import HepError
 PHOTO_LIMIT = 12
 DISPATCHER_ACTOR = "dispatcher"      # действие диспетчера в истории для агента (R61; латиницей — R77)
 WALLET_ROWS = 5                      # сколько последних движений кошелька отдаёт wallet_view (как /wallet)
-_HOLD_STATES = ("accepted", "submitted", "disputed")    # задачи, по которым выплата ещё ожидается (R78)
+_HOLD_STATES = ("accepted", "submitted")    # задачи, по которым выплата ещё ожидается (R78)
 _EXECUTOR_ID = re.compile(r"tg[0-9]+")
 
 _WAIT = "ждите через get_task (wait_seconds до 55)"
@@ -310,22 +310,26 @@ def _title_by_deal(conn, deal_id: str | None) -> str | None:
 
 
 def wallet_view(conn, executor_id) -> dict:
-    """Кошелёк исполнителя для бота (R78): `{balance, pending, movements: [{amount, title, memo, at}]}`.
-    Движения — последние `WALLET_ROWS` ног счёта `executor:<id>`, новые сверху (`haatpay.history`, только
+    """Кошелёк исполнителя для бота (R78, R89): `{balance, pending, disputed, movements: [{amount, title, memo,
+    at}]}`. Движения — последние `WALLET_ROWS` ног счёта `executor:<id>`, новые сверху (`haatpay.history`, только
     чтение); `title` — название задачи по сделке выплаты (у эмиссии и прочего — None). `pending` — сумма
-    `terms.net_to_executor` задач исполнителя в `accepted | submitted | disputed`. Без авторизации (как
-    `executor_view`, R19)."""
+    `terms.net_to_executor` задач исполнителя в `accepted | submitted`; `disputed` — та же сумма по задачам в
+    `disputed` (деньги по спору не обещаны). Без авторизации (как `executor_view`, R19)."""
     account = f"executor:{executor_id}"
     with store.tx(conn):
         movements = [{"amount": row["amount"], "title": _title_by_deal(conn, _deal_of_txn(conn, row["txn"])),
                       "memo": row["memo"], "at": row["created_at"]}
                      for row in haatpay.history(conn, account, WALLET_ROWS)]
-        marks = ", ".join("?" for _ in _HOLD_STATES)
-        ids = [r["id"] for r in conn.execute(
-            f"SELECT id FROM task WHERE executor_id = ? AND state IN ({marks})", (executor_id, *_HOLD_STATES))]
-        pending = sum(int(((_task.load(conn, i) or {}).get("terms") or {}).get("net_to_executor") or 0)
-                      for i in ids)
-        return {"balance": haatpay.balance(conn, account), "pending": pending, "movements": movements}
+
+        def net_sum(states):
+            marks = ", ".join("?" for _ in states)
+            ids = [r["id"] for r in conn.execute(
+                f"SELECT id FROM task WHERE executor_id = ? AND state IN ({marks})", (executor_id, *states))]
+            return sum(int(((_task.load(conn, i) or {}).get("terms") or {}).get("net_to_executor") or 0)
+                       for i in ids)
+
+        return {"balance": haatpay.balance(conn, account), "pending": net_sum(_HOLD_STATES),
+                "disputed": net_sum(("disputed",)), "movements": movements}
 
 
 def task_photos(conn, task_id) -> list[Path]:

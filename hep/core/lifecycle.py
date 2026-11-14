@@ -227,7 +227,7 @@ def _record_abort(conn, task: dict, reason: str) -> None:
 
 def _after_abort(conn, task: dict, cfg) -> str:
     """Первое подходящее правило отказа (protocol.md): 1) результат уже сдавался → `submitted` с прежним
-    результатом, доработок больше нет, `review_by` заново → 'returned'; 2) адресная или `work_by` уже прошёл
+    результатом, доработок больше нет, `review_by` заново, событие `task.submitted` (R87) → 'returned'; 2) адресная или `work_by` уже прошёл
     (R60: переназначать некуда — новый `accept_by` был бы в прошлом) → `expired` → 'closed';
     3) иначе `requeue` → 'requeued' (или 'closed', если переназначения исчерпаны и задача закрыта)."""
     executor = executors.get_executor(conn, task["executor_id"]) or {}
@@ -238,6 +238,8 @@ def _after_abort(conn, task: dict, cfg) -> str:
         task["complete_by"] = None
         _task.transition(conn, task, "submitted", actor=_actor(executor),
                          note="отказ во время доработки: прежний результат", expect="accepted")
+        # принципал снова решает по задаче: `task.submitted` — получатели как у обычной сдачи (R87)
+        events.emit(conn, "task.submitted", task, {}, cfg=cfg)
         return "returned"
     work_over = clock.now() >= clock.parse_iso(task["work_by"])
     if task.get("route_to") or work_over:
