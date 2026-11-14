@@ -23,15 +23,16 @@
 """
 import logging
 import sqlite3
+import sys
 import time
 import traceback
 from dataclasses import dataclass
 from datetime import timedelta
 from importlib import import_module
 
-from hep import clock, core, store
+from hep import clock, core, haatpay, store
 from hep.bot.adapter import ChatAdapter, Incoming, InButton, InText
-from hep.bot.telegram import TelegramError
+from hep.bot.telegram import TelegramError, TelegramNetworkError
 from hep.config import Config
 from hep.core import executors
 
@@ -58,6 +59,41 @@ TEXT_STALE_BUTTON = "Кнопка устарела"
 TEXT_CANCELLED = "Отменено"
 
 WAIT_TTL = timedelta(minutes=10)     # R54/R57: сколько живёт любое ожидание текста
+
+MENU_COMMANDS = [                    # R83: меню «/» (команды диспетчера в него не входят)
+    ("tasks", "Доступные задачи"),
+    ("my", "Мои задачи"),
+    ("wallet", "Кошелёк и заработок"),
+    ("help", "Справка"),
+]
+
+
+# --- реестр карточек (R76) -----------------------------------------------------------------------------------
+
+def remember_card(conn, task_id: str, chat_id: int, role: str, kind: str, message_id: int) -> None:
+    """Запомнить сообщение-карточку задачи в doc('cards', task_id) = {"cards": [{chat_id, message_id, role, kind}]}.
+    Запись с тем же (chat_id, message_id) заменяется. Короткая транзакция (вложенная — в текущей)."""
+    with store.tx(conn):
+        data = store.doc_get(conn, "cards", task_id) or {}
+        cards = [c for c in data.get("cards", []) if (c["chat_id"], c["message_id"]) != (chat_id, message_id)]
+        cards.append({"chat_id": chat_id, "message_id": message_id, "role": role, "kind": kind})
+        store.doc_put(conn, "cards", task_id, {"cards": cards})
+
+
+def cards_of(conn, task_id: str) -> list[dict]:
+    """Карточки задачи в порядке запоминания; нет документа — пустой список."""
+    return list((store.doc_get(conn, "cards", task_id) or {}).get("cards", []))
+
+
+def forget_cards(conn, task_id: str, message_ids) -> None:
+    """Убрать карточки задачи с этими message_id (по любому чату). Нет документа — ничего не делает."""
+    drop = set(message_ids)
+    with store.tx(conn):
+        data = store.doc_get(conn, "cards", task_id)
+        if data is None:
+            return
+        store.doc_put(conn, "cards", task_id,
+                      {"cards": [c for c in data.get("cards", []) if c["message_id"] not in drop]})
 
 
 # --- реестры -----------------------------------------------------------------------------------
@@ -171,6 +207,18 @@ class Ctx:
         """Сообщение в чат события; текст длиннее лимита Telegram обрезается с «…». Возвращает message_id."""
         return self.adapter.send(self.ev.chat_id, _clip(text), buttons)
 
+    def remember_card(self, task_id: str, role: str, kind: str, message_id: int, chat_id: int | None = None) -> None:
+        """R76: запомнить карточку задачи (чат — чат события, либо `chat_id`). Для T52–T54."""
+        remember_card(self.conn, task_id, self.ev.chat_id if chat_id is None else chat_id, role, kind, message_id)
+
+    def cards(self, task_id: str) -> list[dict]:
+        """R76: карточки задачи — список {chat_id, message_id, role, kind}."""
+        return cards_of(self.conn, task_id)
+
+    def forget_cards(self, task_id: str, message_ids) -> None:
+        """R76: убрать карточки с этими message_id (например, после правки или если сообщение удалено)."""
+        forget_cards(self.conn, task_id, message_ids)
+
     def expect_text(self, kind: str, payload: dict) -> None:
         """Следующий InText этого чата уйдёт обработчику @awaiting(kind).
         Пишется в doc('dialog', executor_id).await — переживает перезапуск; документ создаётся, если его нет."""
@@ -255,7 +303,68 @@ class Bot:
         return text.replace(token, "***") if token else text
 
     def _log_exception(self, what: str) -> None:
+        """Ошибка в лог с traceback; сетевой сбой Telegram (R83) — одна строка WARNING без traceback."""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, TelegramNetworkError):
+            log.warning("%s: Telegram недоступен (%s)", what, self._scrub(str(exc)))
+            return
         log.error("%s\n%s", what, self._scrub(traceback.format_exc()))
+
+    # --- реестр карточек для кода без Ctx (notify, таймеры): то же, что Ctx.remember_card / cards / forget_cards ---
+    def remember_card(self, task_id: str, role: str, kind: str, message_id: int, chat_id: int) -> None:
+        remember_card(self.conn, task_id, chat_id, role, kind, message_id)
+
+    def cards(self, task_id: str) -> list[dict]:
+        return cards_of(self.conn, task_id)
+
+    def forget_cards(self, task_id: str, message_ids) -> None:
+        forget_cards(self.conn, task_id, message_ids)
+
+    # --- старт (R83) ---
+    def startup(self, out=None) -> None:
+        """Перед run_forever: `getMe`, `setMyCommands` (MENU_COMMANDS) и баннер в `out` (по умолчанию stdout; цвет —
+        только если `out.isatty()`). Сбой Telegram — WARNING одной строкой, старт продолжается. Токен не печатается."""
+        out = out if out is not None else sys.stdout
+        me = None
+        try:
+            me = self.adapter.get_me()
+        except Exception as e:
+            log.warning("getMe не удался: %s", self._scrub(str(e)))
+        try:
+            self.adapter.set_commands(MENU_COMMANDS)
+        except Exception as e:
+            log.warning("setMyCommands не удался: %s", self._scrub(str(e)))
+        print(self.banner(me, color=bool(getattr(out, "isatty", lambda: False)())), file=out, flush=True)
+
+    def banner(self, me: dict | None, color: bool = False) -> str:
+        """Многострочный текст баннера: имя бота, база, диспетчеры, мандат, число шаблонов, «Готов, жду сообщений»."""
+        def paint(text: str, code: str) -> str:
+            return f"\x1b[{code}m{text}\x1b[0m" if color else text
+
+        username = (me or {}).get("username")
+        bot_name = f"@{username}" if username else (((me or {}).get("first_name")) or "имя неизвестно (getMe не удался)")
+        dispatchers = ", ".join(self.cfg.dispatchers) or "не заданы"
+        try:
+            mandate = store.doc_get(self.conn, "mandate", self.cfg.mandate)
+            if mandate is None:
+                mandate_line = f"{self.cfg.mandate} (не найден; выполните `python -m hep.cli init`)"
+            else:
+                balance = haatpay.balance(self.conn, mandate.get("account"))
+                mandate_line = f"{mandate['id']} ({mandate.get('status')}), баланс {balance} ħ"
+            count = self.conn.execute("SELECT COUNT(*) FROM template_version WHERE status = 'verified'").fetchone()[0]
+        except Exception as e:
+            log.warning("баннер: не удалось прочитать базу: %s", e)
+            mandate_line, count = "не удалось прочитать", 0
+        lines = [
+            paint("HEP 0.0 — бот Telegram", "1"),
+            f"  бот:         {bot_name}",
+            f"  база:        {self.cfg.db_path}",
+            f"  диспетчеры:  {dispatchers}",
+            f"  мандат:      {mandate_line}",
+            f"  шаблонов:    {count}",
+            paint("Готов, жду сообщений", "32"),
+        ]
+        return "\n".join(lines)
 
     # --- один шаг ---
     def step(self, poll_timeout: int = 25) -> None:
@@ -332,7 +441,7 @@ class Bot:
         try:
             self.adapter.answer_button(ev.callback_id, toast)
         except Exception:
-            self._log_exception("не удалось ответить на кнопку")
+            self._log_exception("не удалось ответить на кнопку")      # сетевой сбой — одна строка WARNING
 
     def _on_command(self, ctx: Ctx) -> None:
         drop_wait(ctx)                       # R57: любая команда (даже чужая или неизвестная) сбрасывает ожидание
@@ -352,11 +461,14 @@ class Bot:
     def run_forever(self) -> None:
         """step в цикле. Ошибка Telegram (в том числе 409 Conflict при втором боте/рестарте) и ошибка базы
         (занята) — в лог без токена, пауза, дальше. Остальные исключения — баги, процесс падает громко.
-        Ctrl-C — выход без трейсбека."""
+        Сетевой сбой (`TelegramNetworkError`) — одна строка WARNING. Ctrl-C — выход без трейсбека."""
         try:
             while True:
                 try:
                     self.step()
+                except TelegramNetworkError as e:
+                    log.warning("Telegram недоступен: %s", self._scrub(str(e)))       # R83: одна строка, без traceback
+                    time.sleep(ERROR_SLEEP)
                 except TelegramError as e:
                     log.error("ошибка Telegram: %s", self._scrub(str(e)))
                     pause = ERROR_SLEEP

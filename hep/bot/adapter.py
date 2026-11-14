@@ -63,6 +63,9 @@ class ChatAdapter(Protocol):
     def request_location(self, chat_id: int, text: str) -> int: ...
     def remove_keyboard(self, chat_id: int, text: str) -> int: ...
     def clear_buttons(self, chat_id: int, message_id: int) -> None: ...
+    def edit_text(self, chat_id: int, message_id: int, text: str, buttons: list[list[Button]] | None = None) -> None: ...
+    def set_commands(self, commands: list[tuple[str, str]]) -> None: ...      # меню «/» (setMyCommands)
+    def get_me(self) -> dict: ...                                            # getMe: {id, username, first_name, …}
     def answer_button(self, callback_id: str, text: str | None = None) -> None: ...
     def send_photos(self, chat_id: int, photos: list[bytes]) -> None: ...      # альбом до 10
     def download(self, file_id: str) -> bytes: ...
@@ -73,6 +76,9 @@ class FakeAdapter:
     outbox — список {'chat_id','text','buttons','kind','message_id'} (kind: text | request_location |
     remove_keyboard | photos; у photos ещё 'photos'); files: {file_id: bytes}; last(chat_id) — последнее
     сообщение; buttons(chat_id) — плоский список кнопок последнего сообщения с кнопками; texts(chat_id).
+    Правки (T49): edit_text меняет text/buttons сообщения в outbox на месте (новых записей нет); edits — список
+    {'chat_id','message_id','text','buttons'} всех правок по порядку; history(chat_id, message_id) — тексты
+    сообщения от первого до последнего; commands — последний список set_commands; me — ответ get_me.
     Реализует T09."""
 
     def __init__(self):
@@ -81,6 +87,10 @@ class FakeAdapter:
         self.files: dict[str, bytes] = {}
         self.answers: list[tuple[str, str | None]] = []     # answer_button(callback_id, text)
         self.cleared: list[tuple[int, int]] = []            # clear_buttons(chat_id, message_id)
+        self.edits: list[dict] = []                         # edit_text: {'chat_id','message_id','text','buttons'}
+        self.commands: list[tuple[str, str]] = []           # последний set_commands
+        self.me: dict = {"id": 1, "is_bot": True, "first_name": "Fake", "username": "fake_bot"}
+        self._first: dict[tuple[int, int], str] = {}        # (chat_id, message_id) → исходный текст
         self._mid = 0
         self._cb = 0
 
@@ -118,6 +128,7 @@ class FakeAdapter:
         self._mid += 1
         self.outbox.append({"chat_id": chat_id, "text": text, "buttons": buttons, "kind": kind,
                             "message_id": self._mid, **extra})
+        self._first[(chat_id, self._mid)] = text
         return self._mid
 
     def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> int:
@@ -136,6 +147,26 @@ class FakeAdapter:
         for m in self.outbox:
             if m["chat_id"] == chat_id and m["message_id"] == message_id:
                 m["buttons"] = None
+
+    def edit_text(self, chat_id: int, message_id: int, text: str, buttons: list[list[Button]] | None = None) -> None:
+        """Меняет текст и кнопки (buttons=None — без кнопок). Нет такого сообщения в этом чате — TelegramError,
+        как у Telegram («message to edit not found»)."""
+        from hep.bot.telegram import TelegramError          # отложенный импорт: telegram.py импортирует этот модуль
+        if buttons:
+            check_buttons(buttons)
+        for m in self.outbox:
+            if m["chat_id"] == chat_id and m["message_id"] == message_id:
+                m["text"], m["buttons"] = text, buttons or None
+                self.edits.append({"chat_id": chat_id, "message_id": message_id, "text": text,
+                                   "buttons": buttons or None})
+                return
+        raise TelegramError("Bad Request: message to edit not found", 400)
+
+    def set_commands(self, commands: list[tuple[str, str]]) -> None:
+        self.commands = list(commands)
+
+    def get_me(self) -> dict:
+        return dict(self.me)
 
     def answer_button(self, callback_id: str, text: str | None = None) -> None:
         self.answers.append((callback_id, text))
@@ -162,6 +193,11 @@ class FakeAdapter:
             if m["buttons"]:
                 return [b for row in m["buttons"] for b in row]
         return []
+
+    def history(self, chat_id: int, message_id: int) -> list[str]:
+        """Тексты сообщения: исходный и после каждой правки."""
+        out = [self._first[(chat_id, message_id)]] if (chat_id, message_id) in self._first else []
+        return out + [e["text"] for e in self.edits if e["chat_id"] == chat_id and e["message_id"] == message_id]
 
     def texts(self, chat_id: int) -> list[str]:
         return [m["text"] for m in self._of(chat_id) if m["kind"] != "photos"]

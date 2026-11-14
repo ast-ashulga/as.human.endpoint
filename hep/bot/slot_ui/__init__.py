@@ -32,3 +32,21 @@ def one_line(text: str, limit: int = 60) -> str:
     """Текст для сводки: пробельные символы схлопнуты, не длиннее `limit` (с «…»)."""
     flat = " ".join(str(text).split())
     return flat if len(flat) <= limit else flat[:limit] + "…"
+
+
+LABEL_LIMIT = 40
+
+
+def slot_label(slot: dict) -> str:
+    """Подпись слота для сводки и карточек (R79/R79a): первая фраза `prompt` — до первого «.», «?» или «!»
+    включительно, если она не длиннее 40 символов; иначе `one_line(prompt, 40)`; пустой `prompt` — `name`.
+    Пробельные символы схлопываются."""
+    flat = " ".join(str(slot.get("prompt") or "").split())
+    if not flat:
+        return str(slot.get("name") or "")
+    ends = [i for i in (flat.find(ch) for ch in ".?!") if i >= 0]
+    if ends:
+        first = flat[:min(ends) + 1]
+        if len(first) <= LABEL_LIMIT:
+            return first
+    return one_line(flat, LABEL_LIMIT)
