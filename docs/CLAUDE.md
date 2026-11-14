@@ -22,7 +22,9 @@ Paths are relative to `docs/`. Order = authority: when two docs disagree, the ea
 4. `plan/` — multi-agent work plan derived from the implementation plan: `README.md` (roles, protocol), `contracts.md` (module interfaces, DDL), `tasks/*.md` (one card per task), `BOARD.md` (generated), `coverage.md`, `journal/` (executor logs).
 5. `../spec/` — normative data, not prose, so it lives outside `docs/`: `template.schema.json` (`$defs/inline_template` for on-the-spot tasks) and `templates/*.yaml` (`hep.demo/walk`, `hep.dev/ui_test`, `hep.dev/review_merge`). If a doc contradicts the schema, the schema wins; fix the doc.
 
-Not part of the chain: `review-*.md` / `review-*.ru.md` — dated review write-ups (English + Russian pair).
+Not part of the chain:
+- `review-*.md` / `review-*.ru.md` — dated review write-ups (English + Russian pair).
+- `ideas/` — product ideas outside the current backlog (see [ideas/README.md](ideas/README.md)). They are **not decisions**: never implement, cite as decided, or mirror into `plan/` an idea unless its `status:` is `promoted` and it points at the protocol / «Решения на ревью» entry. One file per idea `ideas/<slug>.md` from `ideas/_template.md`; status lives in frontmatter (files don't move between folders); a grown idea becomes `ideas/<slug>/idea.md`. Adding or renaming an idea → update the index table in `ideas/README.md`. Russian, like other docs.
 
 Decisions marked **принято** in «Решения на ревью» are final — don't re-open them in passing. **на ревью** items are still open; don't present them as decided.
 
