@@ -67,3 +67,5 @@
 - 2026-11-14  T45 impl done 63df279 (908 passed; R50, R54) → ревью.
 - 2026-11-14  T21 ревью (opus): Approved; слит, done. В финальную волну: allow_drafts проверять до resolve_inline (сейчас bad_template/template_rejected вместо drafts_denied); route_to неверного формата → bad_input; terms.lenient не виден агенту (terms_view, T26).
 - 2026-11-14  T22 fix 1 370a52c (860 passed; R55) → ревью opus.
+- 2026-11-14  T45 ревью (sonnet): Approved; слит, done. В финальную волну: снятый посреди ожидания диспетчер — текст в dialog.on_input, а не отказ; «Отменено» только если ожидание было; кнопки task.pending после отклонения текстом не убираются; /start и чужие кнопки не сбрасывают ожидания (нужен app.py) — общий пункт для T43/T44/T45.
+- 2026-11-14  Выдана T46 sonnet-impl (последняя задача волны 2).

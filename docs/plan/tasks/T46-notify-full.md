@@ -4,10 +4,10 @@ title: Бот — сообщения исполнителю по всем соб
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T12, T25, T45]
 files: [hep/bot/notify.py, tests/test_notify.py]
 verify: pytest -q tests/test_notify.py
