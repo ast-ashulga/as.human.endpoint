@@ -4,7 +4,7 @@ title: human() целиком — 9 шагов в одной транзакци�
 wave: 2
 stage: 2
 lane: core
-status: in_progress
+status: review
 model: opus
 advisor: true
 owner: opus-impl
