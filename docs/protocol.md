@@ -301,7 +301,8 @@ rejected                  cancelled / expired       ├─ abort / timeout ─�
 | `task.submitted` | Принципалу, если у мандата указан Telegram: результат и кнопки приёмки |
 | `task.redo` | Исполнителю: комментарий агента или принципала и слоты заново |
 | `task.settled` | Исполнителю: награда и чек |
-| `task.cancelled`, `task.timeout`, `task.expired` | Исполнителю, если задача была у него |
+| `task.cancelled`, `task.expired` | Исполнителю, если задача была у него; если задачу ещё никто не взял — всем, кому приходило предложение |
+| `task.timeout` | Исполнителю, у которого вышел срок |
 | `task.disputed`, `task.refunded` | Исполнителю и диспетчеру |
 | `task.rejected`, `task.aborted` | В бот не идут; агент видит их через `get_task` |
 | `template.created` | Диспетчеру: новый черновик (информационно) |

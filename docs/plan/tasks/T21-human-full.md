@@ -8,7 +8,7 @@ status: todo
 model: opus
 advisor: true
 owner: ""
-depends_on: [T20, T30, T31]
+depends_on: [T20, T30, T31, T26]
 files: [hep/core/create.py, tests/test_human.py]
 verify: pytest -q tests/test_human.py
 ---

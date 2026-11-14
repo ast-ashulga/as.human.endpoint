@@ -509,6 +509,8 @@ load_checked(conn, mandate_id, agent_id, *, cfg=None) -> dict      # докум�
     # mandate_id=None → cfg.mandate (HEP_MANDATE; без cfg окружение читает load_config())
     # порядок: no_mandate → mandate_revoked (status != 'active') → mandate_expired → agent_mismatch
     # пустой/нестроковый agent_id и мандат без поля agent → agent_mismatch (даже при agent == '*')
+load_owned(conn, mandate_id, agent_id, *, cfg=None) -> dict        # T20 (R23): только no_mandate → agent_mismatch;
+    # для чтения и закрытия: get_task/list_tasks (T26), cancel_task (T23), review_task агента (T24, R24)
 check_template(mandate: dict, template_id: str, is_draft: bool) -> None   # template_denied → drafts_denied
 check_budget(mandate: dict, reward: int) -> None                          # over_limit → no_budget
 reserve(conn, mandate_id: str | None, amount: int, *, cfg=None) -> dict   # reserved += amount
@@ -516,7 +518,7 @@ settle(conn, mandate_id: str | None, amount: int, *, cfg=None) -> dict    # rese
 release(conn, mandate_id: str | None, amount: int, *, cfg=None) -> dict   # reserved -= amount; reserved < amount → bad_state
 ```
 
-`mandate_id=None` во всех четырёх последних — мандат из `HEP_MANDATE`. `amount` — целое ≥ 1 (иначе `bad_amount`). `reserve/settle/release` требуют открытой `store.tx` (иначе `RuntimeError`), статус и срок мандата не проверяют (открытые сделки закрываются всегда) и сами **лимиты не проверяют**: вызывающий делает `check_budget`, затем `reserve` в одной транзакции (R16). `load_checked` и `check_*` ничего не пишут. `valid_until` включительно (`now > valid_until` → истёк; непонятное значение — как истёкший, `None` — бессрочный); не заданный лимит не ограничивает; нет масок `templates` — ничего не разрешено; `allow_drafts` не `True` — черновики запрещены.
+`mandate_id=None` во всех четырёх последних — мандат из `HEP_MANDATE`. `amount` — целое ≥ 1 (иначе `bad_amount`). `reserve/settle/release` требуют открытой `store.tx` (иначе `RuntimeError`), статус и срок мандата не проверяют (открытые сделки закрываются всегда) и сами **лимиты не проверяют**: вызывающий делает `check_budget`, затем `reserve` в одной транзакции (R16). `load_checked`, `load_owned` и `check_*` ничего не пишут. `valid_until` включительно (`now > valid_until` → истёк; непонятное значение — как истёкший, `None` — бессрочный); не заданный лимит не ограничивает; нет масок `templates` — ничего не разрешено; `allow_drafts` не `True` — черновики запрещены.
 
 ### `core/deadlines.py` (T06, заморожен) — `docs/protocol.md#сроки`
 
@@ -603,9 +605,9 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `task.submitted` | `{}` | принципал, если `principal_recipient` не `None` |
 | `task.redo` | `{comment, by}` | исполнитель задачи |
 | `task.settled` | `{net, fee, decided_by}` | исполнитель задачи |
-| `task.cancelled` | `{reason}` | исполнитель, если был |
+| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому доставлен `task.offered` этой задачи (R35) |
 | `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`) | исполнитель, у которого вышел срок |
-| `task.expired` | `{}` | исполнитель, если был |
+| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому доставлен `task.offered` этой задачи (R35) |
 | `task.disputed` | `{reason, by}` | исполнитель и диспетчеры |
 | `task.refunded` | `{}` | исполнитель и диспетчеры |
 | `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |

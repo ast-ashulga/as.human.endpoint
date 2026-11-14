@@ -29,6 +29,7 @@ verify: pytest -q tests/test_events.py
 3. `principal_recipient(conn, mandate)` — `principal.telegram` → зарегистрированный исполнитель; `None`, если нет телеграма или он не писал боту.
 4. `emit(conn, kind, task, data, recipients=None, cfg=None)` — получатели по таблице; `store.event_insert`. Явно переданный `recipients` (в том числе пустой) всегда главнее вычисленного: так T23 шлёт `task.timeout` исполнителю, у которого уже обнулён `executor_id`.
 5. Реализация T06 даёт `task.disputed` и `task.refunded` только исполнителю задачи (`task.executor_id`). Дописать **диспетчеров**: получатели обоих видов — исполнитель (если есть) и `dispatcher_ids(conn, cfg)` без дублей (`contracts.md` §8 «События»). Остальные виды (`pending`, `submitted`, `rejected`, `aborted`, `template.created`) в T06 пусты — заполнить по таблице.
+6. **R35:** `task.cancelled` и `task.expired` по задаче без исполнителя (`executor_id` пуст) — получатели все `recipient` из строк `event_delivery` событий `task.offered` этой задачи (доставленных или ещё нет), без дублей; при наличии исполнителя — он (и прежние адресаты предложения не нужны).
 
 
 ## Предусловия из незавершённых задач
@@ -47,6 +48,8 @@ verify: pytest -q tests/test_events.py
 - `test_explicit_recipients_override_default`.
 - `test_rejected_and_aborted_no_recipients`.
 - `test_template_created_to_dispatchers`.
+- `test_cancelled_untaken_goes_to_offer_recipients` — предложение доставлено двоим, отмена до «Взять» → обоим по доставке `task.cancelled`; то же для `task.expired` (R35).
+- `test_cancelled_taken_goes_to_executor_only`.
 
 ## Нельзя
 

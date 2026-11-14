@@ -8,7 +8,7 @@ status: todo
 model: sonnet
 advisor: true
 owner: ""
-depends_on: [T13]
+depends_on: [T13, T20]
 files: [hep/core/review.py, tests/test_review.py]
 verify: pytest -q tests/test_review.py
 ---

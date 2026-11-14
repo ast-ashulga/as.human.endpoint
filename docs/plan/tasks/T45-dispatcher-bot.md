@@ -8,7 +8,7 @@ status: todo
 model: sonnet
 advisor: false
 owner: ""
-depends_on: [T12, T33, T24]
+depends_on: [T12, T33, T24, T26]
 files: [hep/bot/dispatcher.py, tests/test_dispatcher_bot.py]
 verify: pytest -q tests/test_dispatcher_bot.py
 ---
