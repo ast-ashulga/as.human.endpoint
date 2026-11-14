@@ -109,6 +109,29 @@ def test_redo_comment_comes_from_executor_view(w):
     assert "из документа задачи" in w.h.texts(EX)[0] and "устаревший" not in w.h.texts(EX)[0]
 
 
+def _set_state(w, task_id, **fields):
+    """Задача «изменилась после события»: прямая запись колонок (как если бы ядро успело раньше доставки)."""
+    with store.tx(w.conn):
+        for key, value in fields.items():
+            assert key in ("state", "executor_id")
+            w.conn.execute(f"UPDATE task SET {key} = ? WHERE id = ?", (value, task_id))
+
+
+@pytest.mark.parametrize("change", [
+    {"state": "submitted"}, {"state": "cancelled"}, {"state": "expired"}, {"executor_id": f"tg{DISP2}"}])
+def test_redo_checks_state_at_delivery(w, change):
+    """T48: к моменту доставки задача уже не `accepted` у этого получателя — ни уведомления, ни диалога."""
+    task = w.task(ever_submitted=1, redo_count=1, extra={"last_comment": "Добавьте фото"})
+    with store.tx(w.conn):
+        events.emit(w.conn, "task.redo", task, {"comment": "Добавьте фото", "by": "agent"},
+                    recipients=[f"tg{EX}"], cfg=w.cfg)
+    _set_state(w, task["id"], **change)
+    w.h.step()
+    assert w.h.texts(EX) == []
+    assert not w.dialog().get("task_id")
+    assert w.conn.execute("SELECT COUNT(*) FROM event_delivery WHERE delivered_at IS NULL").fetchone()[0] == 0
+
+
 def test_redo_while_busy_points_to_my(w):
     other = w.task()
     redo = w.task(ever_submitted=1, redo_count=1, extra={"last_comment": "Ещё раз"})
@@ -232,6 +255,17 @@ def test_dispute_both_roles_same_person(w):
     assert texts[0] == f"⚖️ Заказчик оспорил „{WALK_TITLE}“: не то место. Решит диспетчер"
     assert texts[1].startswith("⚖️ Спор по «")
     assert w.h.texts(EX) == []
+
+
+def test_dispute_dispatcher_part_only_while_still_disputed(w):
+    """T48: спор решён до доставки — диспетчеру кнопки решения не шлём; исполнителю уведомление остаётся."""
+    task = _disputed(w, f"tg{EX}")
+    with store.tx(w.conn):
+        events.emit(w.conn, "task.disputed", task, {"reason": "не то место", "by": "agent"}, cfg=w.cfg)
+    _set_state(w, task["id"], state="settled")
+    w.h.step()
+    assert w.h.texts(EX) == [f"⚖️ Заказчик оспорил „{WALK_TITLE}“: не то место. Решит диспетчер"]
+    assert w.h.texts(DISP) == [] and w.h.texts(DISP2) == []
 
 
 def test_refunded_to_executor_and_dispatcher(w):

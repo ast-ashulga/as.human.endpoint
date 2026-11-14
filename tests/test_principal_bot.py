@@ -330,7 +330,8 @@ def test_non_principal_cannot_press_pr_buttons(env, bot, monkeypatch):
         for decision in ("redo", "dispute", "accept"):
             put_await(conn, f"tg{chat}", task["id"], decision)
             bot.send_text(chat, "Комментарий от постороннего")
-            assert bot.last_text(chat) == "Это действие вам недоступно"
+            assert bot.last_text(chat) == "Сейчас у вас нет задания. /tasks"     # R63: не принципал — обычный ввод
+            assert not await_of(conn, chat)
     assert calls == []
     after = state_of(conn, task["id"])
     assert after["state"] == "submitted" and after["decided_by"] is None and after["redo_count"] == 0
@@ -371,7 +372,7 @@ def test_username_looking_like_chat_id_is_not_principal(env, bot, monkeypatch):
         assert bot.last_text(9) == "Это действие вам недоступно"
     put_await(conn, "tg9", task["id"], "dispute")
     bot.send_text(9, "Спор", username="tg2")
-    assert bot.last_text(9) == "Это действие вам недоступно"
+    assert bot.last_text(9) == "Сейчас у вас нет задания. /tasks"               # R63: не принципал — обычный ввод
     bot.send_text(9, "/review", username="tg2")
     assert bot.last_text(9) == "Команда недоступна"
     assert calls == [] and state_of(conn, task["id"])["state"] == "submitted"
@@ -464,16 +465,26 @@ def test_other_pr_press_and_review_command_clear_pending(env, bot, monkeypatch):
 
 
 def test_comment_after_ttl_is_not_sent(env, bot, frozen_clock, monkeypatch):
+    """R57 (I2): текст после `until` — не комментарий: ожидание снято, текст ушёл в диалог как обычный ввод."""
     from datetime import timedelta
     cfg, conn = env
     task = submitted(cfg, conn)
     deliver(bot, cfg, conn, task)
     bot.press(PRINCIPAL, f"pr:{task['id']}:redo")
+    assert await_of(conn)["payload"]["until"]
     calls = count_review_calls(monkeypatch)
     frozen_clock.advance(timedelta(minutes=11))
     bot.send_text(PRINCIPAL, "Привет, это не комментарий")
     assert calls == [] and state_of(conn, task["id"])["state"] == "submitted"
-    assert "не принят" in bot.last_text(PRINCIPAL) and not await_of(conn)
+    assert bot.last_text(PRINCIPAL) == "Сейчас у вас нет задания. /tasks" and not await_of(conn)
+
+
+def test_cancel_without_pending_comment_is_stale(env, bot):
+    cfg, conn = env
+    task = submitted(cfg, conn)
+    deliver(bot, cfg, conn, task)
+    bot.press(PRINCIPAL, f"pr:{task['id']}:cancel")
+    assert bot.last_text(PRINCIPAL) == "Кнопка устарела"
 
 
 def test_comment_within_ttl_is_sent(env, bot, frozen_clock):

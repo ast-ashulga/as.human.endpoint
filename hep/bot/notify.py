@@ -149,9 +149,16 @@ def _busy_with_other(ctx, task_id) -> bool:
 def render_redo(conn, cfg, event, recipient, ctx):
     """Уведомление, затем слоты заново (`dialog.start_redo`, он шлёт через `ctx`, поэтому уведомление тоже уходит через
     `ctx.reply`, чтобы порядок сохранился, а рендерер возвращает пустой список). Занят другим заданием — одно сообщение
-    с отсылкой к /my. Комментарий — из `executor_view['redo_comment']` (R43)."""
+    с отсылкой к /my. Комментарий — из `executor_view['redo_comment']` (R43). Состояние проверяется при доставке:
+    задача уже не `accepted` у этого получателя (сдана снова, отказ, отмена, срок) — слать нечего."""
     task_id = event["task_id"]
-    view = core.executor_view(conn, task_id)
+    try:
+        view = core.executor_view(conn, task_id)              # применяет просроченные таймеры задачи
+    except HepError:
+        return []
+    task = _task_of(conn, task_id)
+    if task is None or task.get("state") != "accepted" or task.get("executor_id") != recipient:
+        return []
     comment = view.get("redo_comment") or (event.get("data") or {}).get("comment") or "без комментария"
     notice = (f"✏️ Заказчик просит доработать „{view['title'] or 'Задание'}“: {comment}. "
               f"Сдать до {_local(cfg, view.get('complete_by'))}")
@@ -165,7 +172,7 @@ def render_redo(conn, cfg, event, recipient, ctx):
 @renderer("task.disputed")
 def render_disputed(conn, cfg, event, recipient, ctx):
     """Исполнителю — уведомление, диспетчеру — сообщение с кнопками (`dispatcher.dispute_message`); человек в двух
-    ролях получает оба."""
+    ролях получает оба. Диспетчерская часть — только пока задача ещё `disputed` (решённый спор кнопками не шлём)."""
     task = _task_of(conn, event["task_id"])
     if task is None:
         return []
@@ -174,7 +181,7 @@ def render_disputed(conn, cfg, event, recipient, ctx):
         reason = ((event.get("data") or {}).get("reason")
                   or ((task.get("extra") or {}).get("dispute") or {}).get("reason") or "причина не указана")
         out.append((_clip(f"⚖️ Заказчик оспорил „{_title(conn, task['id'])}“: {reason}. Решит диспетчер"), None, []))
-    if ctx.is_dispatcher:
+    if ctx.is_dispatcher and task.get("state") == "disputed":
         text, buttons = dispatcher.dispute_message(ctx, task)
         out.append((_clip(text), buttons or None, []))
     return out
