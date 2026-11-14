@@ -4,7 +4,7 @@ title: Живой прогон скелета — Telegram и Claude Code / Curs
 wave: 1
 stage: 1
 lane: live
-status: todo
+status: done
 model: human
 advisor: false
 owner: ""
