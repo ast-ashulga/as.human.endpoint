@@ -248,3 +248,15 @@ def test_on_keep_removes_location_keyboard(adapter, cfg, slot):
     location_ui.on_keep(ctx, slot, PREV)
     msg = adapter.last(CHAT)
     assert msg["kind"] == "remove_keyboard" and "Оставлено" in msg["text"]
+
+
+def test_on_keep_survives_remove_keyboard_failure(adapter, cfg, slot, monkeypatch, caplog):
+    """T55: сбой remove_keyboard не должен ронять «Оставить как было» — ответ сохраняется, в логе предупреждение."""
+    def down(chat_id, text):
+        raise RuntimeError("сеть недоступна")
+
+    monkeypatch.setattr(adapter, "remove_keyboard", down)
+    ctx = app.Ctx(None, adapter, cfg, {"id": f"tg{CHAT}"}, False, InText(CHAT, text="x"))
+    with caplog.at_level("WARNING", logger="hep.bot"):
+        location_ui.on_keep(ctx, slot, PREV)                    # не бросает
+    assert any("геопозиц" in r.getMessage() for r in caplog.records)

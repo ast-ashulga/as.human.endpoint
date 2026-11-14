@@ -100,7 +100,16 @@ def _update_counter(ctx, task: dict, slot: dict, idx: int, state: dict, buttons=
             return
         except Exception:
             log.warning("не удалось поправить счётчик фото %s, шлю новый", mid, exc_info=True)
+            _clear_old(ctx, mid)                               # R68: на экране одна живая «Готово»
     _send_counter(ctx, task, slot, idx, state, buttons)
+
+
+def _clear_old(ctx, message_id: int) -> None:
+    """Убрать кнопки у прежнего счётчика (best-effort: сбой — в лог)."""
+    try:
+        ctx.adapter.clear_buttons(ctx.ev.chat_id, message_id)
+    except Exception:
+        log.warning("не удалось убрать кнопки у прежнего счётчика %s", message_id, exc_info=True)
 
 
 def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
@@ -109,10 +118,7 @@ def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
     _photos(task, state)
     old = state.get("counter")
     if isinstance(old, int) and old:
-        try:
-            ctx.adapter.clear_buttons(ctx.ev.chat_id, old)
-        except Exception:
-            log.warning("не удалось убрать кнопки у прежнего счётчика %s", old, exc_info=True)
+        _clear_old(ctx, old)
     _send_counter(ctx, task, slot, idx, state)
 
 
@@ -130,7 +136,8 @@ def _on_button(ctx, task: dict, slot: dict, idx: int, state: dict, ev: InButton)
         _update_counter(ctx, task, slot, idx, state)
         return "stay", None
     if action in ("done", "skip") and n:                   # рано «Готово» или «Пропустить» при уже присланных фото
-        ctx.reply(_progress(slot, n), _buttons(task, slot, idx, n))
+        _update_counter(ctx, task, slot, idx, state)        # кнопки остаются на счётчике, подсказка — без кнопок
+        ctx.reply(_progress(slot, n))
     elif action in ("done", "skip"):
         ctx.reply(_progress(slot, 0))
     else:
