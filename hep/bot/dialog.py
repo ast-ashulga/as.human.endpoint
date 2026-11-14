@@ -28,6 +28,7 @@ from importlib import import_module
 from hep import clock, core, slots, store
 from hep.bot.adapter import InButton, InLocation
 from hep.bot.app import callback
+from hep.bot.slot_ui import one_line
 from hep.errors import HepError
 from hep.slots import SlotError
 
@@ -216,6 +217,12 @@ def _intro(ctx, view: dict, header: str | None) -> str:
     return "\n".join(lines)
 
 
+def _summary_label(slot: dict) -> str:
+    """Подпись слота в сводке: первая строка prompt, не длиннее 40 знаков («…» при обрезке); пустой prompt — имя."""
+    first = (slot.get("prompt") or "").strip().split("\n")[0]
+    return one_line(first, 40) if first else slot["name"]
+
+
 def _summary(view: dict, dlg: dict) -> tuple[str, list]:
     lines = ["Проверьте ответы:"]
     for slot in slots.active_slots(view["slots"], dlg["answers"]):
@@ -225,7 +232,7 @@ def _summary(view: dict, dlg: dict) -> tuple[str, list]:
             text = ui.summary(slot, dlg["answers"][name]) if ui else str(dlg["answers"][name])
         else:
             text = "—"
-        lines.append(f"• {name}: {text}")
+        lines.append(f"• {_summary_label(slot)}: {text}")
     lines += ["", TEXT_CONFIRM]
     task_id = view["task_id"]
     return "\n".join(lines), [[("📤 Сдать", f"sub:{task_id}"), ("↩️ Заново", f"rst:{task_id}")]]
