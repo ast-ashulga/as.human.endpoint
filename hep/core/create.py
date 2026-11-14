@@ -1,22 +1,25 @@
-"""human(): создать задачу по проверенному шаблону (T14 — скелет; полный вызов с описанием на месте — T21).
+"""human(): создать задачу по ссылке на шаблон или по описанию на месте (T14 — скелет, T21 — целиком).
 
 Порядок (docs/protocol.md «Вызов human», docs/agent-interface.md «Порядок проверок»):
-конверт → мандат → идемпотентность → шаблон (+ маска мандата) → input и подстановка → награда →
-адресат (`not_eligible`) и `parent_task` → бюджет мандата → оплата в сделку → задача `offered` →
-резерв мандата → событие `task.offered`. Всё после конверта — одна транзакция: при любой ошибке не
-остаётся ни сделки, ни задачи, ни резерва. О шаблонах и исполнителях до проверки мандата ничего не
-сообщается. Стоп-лист по отрендеренному тексту (`moderation.check_rendered`) добавляет T21/T31.
+1 конверт → 2 мандат → 3 идемпотентность → 4 шаблон (ссылка: `templates.resolve`; описание:
+`drafts.resolve_inline` + та же проверка годности для новой задачи, R49) и маска/черновики мандата →
+5 input, подстановка, стоп-лист по отрендеренному тексту → 6 награда (черновик — коридор песочницы),
+риск черновика, адресат (`not_eligible`), `parent_task` → 7 бюджет мандата → 8 оплата в сделку →
+9 задача `pending` (первая задача непроверенного черновика, не адресованная диспетчеру) или `offered`,
+резерв мандата, события. Шаги 2–9 — одна транзакция: при любой ошибке не остаётся ни черновика, ни
+сделки, ни задачи, ни резерва, ни события. О шаблонах и исполнителях до проверки мандата ничего не сообщается.
 """
 import uuid
 
 import jsonschema
 
-from hep import clock, haatpay, slots, store, templates
+from hep import clock, drafts, haatpay, moderation, slots, store, templates
 from hep.config import load_config
 from hep.core import _task, deadlines, events, executors, mandate, timers, views
 from hep.errors import HepError
 
 _MAX_STR = 200
+_DRAFT_RISKS = ("R0", "R1")   # черновик выше R1 → risk_not_allowed
 
 
 def _envelope(template, input, reward, route_to, parent_task, idempotency_key) -> None:
@@ -58,6 +61,9 @@ def _input_error(err) -> HepError:
 def _validate_input(content: dict, input: dict) -> None:
     schema = content.get("input_schema")
     if not schema:
+        if input:
+            raise HepError("bad_input", "У шаблона нет input_schema: input не передаётся",
+                           {"path": "/"})
         return
     errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(input),
                     key=lambda e: [str(p) for p in e.absolute_path])
@@ -65,8 +71,12 @@ def _validate_input(content: dict, input: dict) -> None:
         raise _input_error(errors[0])
 
 
-def _reward(content: dict, reward) -> int:
-    model = content["reward"]
+def _reward(content: dict, reward, *, is_draft: bool, cfg) -> int:
+    if is_draft:                     # коридор песочницы из настроек, а не из содержимого черновика
+        model = {"model": "range", "min": cfg.draft_reward_min, "max": cfg.draft_reward_max,
+                 "default": cfg.draft_reward_default}
+    else:
+        model = content["reward"]
     if model["model"] == "fixed":
         if reward is not None and reward != model["amount"]:
             raise HepError("bad_reward", f"У шаблона фиксированная награда {model['amount']} ħ",
@@ -90,15 +100,16 @@ def _response(conn, task: dict, record: dict, notices: list[str], created: bool 
 
 def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, parent_task=None,
           mandate_id=None, idempotency_key=None, cfg=None) -> dict:
-    """Создать задачу для человека по ссылке на проверенный шаблон. Своя транзакция.
-    Ответ: вид задачи для агента + `terms` + `notices` + `next`."""
+    """Создать задачу для человека: `template` — ссылка (строка) или описание на месте (объект, создаёт или
+    переиспользует приватный черновик). Своя транзакция. Ответ: вид задачи для агента + `template`
+    {ref, status, screened, created} + `terms` + `notices` + `next`."""
     _envelope(template, input, reward, route_to, parent_task, idempotency_key)
     input = {} if input is None else input
     try:
         request_hash = templates.content_hash({"template": template, "input": input, "reward": reward,
                                                "route_to": route_to, "parent_task": parent_task})
     except (TypeError, ValueError):
-        raise HepError("bad_input", "input должен состоять из значений JSON") from None
+        raise HepError("bad_input", "template и input должны состоять из значений JSON") from None
     cfg = cfg or load_config()
     key = idempotency_key if idempotency_key is not None else uuid.uuid4().hex     # R3
 
@@ -117,33 +128,46 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             return _response(conn, existing, views.template_of(conn, existing),
                              ["Повтор запроса: возвращена уже созданная задача, оплата не повторялась."])
 
-        if isinstance(template, dict):                                               # шаг 4
-            raise HepError("bad_template", "Описание на месте появится в T21")
-        principal_id = (m.get("principal") or {}).get("id")
+        principal_id = (m.get("principal") or {}).get("id")                          # шаг 4
         if not principal_id:
             raise HepError("bad_state", "В мандате не указан принципал")
-        record = templates.resolve(conn, template, principal_id)
-        mandate.check_template(m, record["id"], record["status"] == "draft")
-        if record["status"] != "verified":
-            raise HepError("not_implemented", "Черновики появятся в T23")
+        created = False
+        if isinstance(template, dict):
+            record, created = drafts.resolve_inline(conn, principal_id=principal_id, agent_id=agent_id,
+                                                    inline=template, cfg=cfg)
+            if not created:          # дубль: та же годность для новой задачи, что и по ссылке (R49)
+                record = templates.resolve(conn, record["ref"], principal_id, for_new_task=True)
+        else:
+            record = templates.resolve(conn, template, principal_id, for_new_task=True)
+        is_draft = record["status"] == "draft"
+        mandate.check_template(m, record["id"], is_draft)
         content = record["content"]
+        assessed = record["assessed"]
 
         _validate_input(content, input)                                              # шаг 5
         rendered = slots.render(content, input)
-        price = _reward(content, reward)                                             # шаг 6
+        moderation.check_rendered(rendered)
+
+        price = _reward(content, reward, is_draft=is_draft, cfg=cfg)                 # шаг 6
+        if is_draft and assessed.get("risk") not in _DRAFT_RISKS:
+            raise HepError("risk_not_allowed", "Черновики выше R1 не допускаются", {"risk": assessed.get("risk")})
+        skills = list(assessed.get("skills") or [])
+        to_dispatcher = False
         notices: list[str] = []
         if route_to is not None:
+            # тот же признак, что у вида для бота (views._draft_to_dispatcher)
+            to_dispatcher = executors.handle_is_dispatcher(route_to, cfg)
             target = executors.find_by_handle(conn, route_to)
             if target is None:
                 notices.append("Исполнитель не зарегистрирован: предложение придёт после /start.")
-            elif not executors.has_skills(target, list(record["assessed"].get("skills") or []), cfg):
+            elif not executors.has_skills(target, skills, cfg):
                 raise HepError("not_eligible", "У адресата нет навыков, нужных для этого шаблона",
-                               {"skills": list(record["assessed"].get("skills") or [])})
+                               {"skills": skills})
         if parent_task is not None:
             _task.load_for_mandate(conn, parent_task, m["id"])
         mandate.check_budget(m, price)                                               # шаг 7
 
-        task_id = store.new_id("tsk")                                                # шаги 8–9
+        task_id = store.new_id("tsk")                                                # шаг 8
         now = clock.now()
         sla = content["sla"]
         limits = deadlines.initial(now, sla)
@@ -152,24 +176,33 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             metadata={"task_id": task_id, "template": record["ref"], "mandate": m["id"]},
             idem_key=f"pay:{task_id}",
         )
-        assessed = record["assessed"]
+        pending = is_draft and not record["screened"] and not to_dispatcher           # шаг 9
+        state = "pending" if pending else "offered"
+        lenient = assessed.get("evidence") == "L1" and cfg.geo_lenient is True       # R25
         task = {
-            "id": task_id, "state": "offered", "mandate_id": m["id"], "principal_id": principal_id,
+            "id": task_id, "state": state, "mandate_id": m["id"], "principal_id": principal_id,
             "agent_id": agent_id, "template_ref": record["ref"], "executor_id": None, "route_to": route_to,
             "parent_task": parent_task, "reward": price, "deal_id": deal["id"], "idempotency_key": key,
-            "request_hash": request_hash, "created_at": clock.iso(now), "offered_at": clock.iso(now),
+            "request_hash": request_hash, "created_at": clock.iso(now),
+            "offered_at": None if pending else clock.iso(now),
             "deadline_at": limits["deadline_at"], "work_by": limits["work_by"],
-            "accept_by": deadlines.accept_by(now, sla, limits["work_by"]),
+            "accept_by": None if pending else deadlines.accept_by(now, sla, limits["work_by"]),
             "input": input, "rendered": rendered,
             "terms": {
-                "risk": assessed.get("risk"), "evidence": assessed.get("evidence"),
-                "skills": list(assessed.get("skills") or []), "offered_to": route_to,
-                "lenient": cfg.geo_lenient, "net_to_executor": price - haatpay.fee_for(price, cfg.fee_pct),
+                "risk": assessed.get("risk"), "evidence": "L0" if lenient else assessed.get("evidence"),
+                "skills": skills, "offered_to": route_to, "lenient": lenient,
+                "net_to_executor": price - haatpay.fee_for(price, cfg.fee_pct),
             },
-            "history": [{"state": "offered", "at": clock.iso(now), "actor": agent_id,
+            "history": [{"state": state, "at": clock.iso(now), "actor": agent_id,
                          "note": f"сделка {price} ħ"}],
         }
         _task.save(conn, task)
         mandate.reserve(conn, m["id"], price, cfg=cfg)
-        events.emit(conn, "task.offered", task, {}, cfg=cfg)
-        return _response(conn, task, record, notices)
+        events.emit(conn, f"task.{state}", task, {}, cfg=cfg)
+        if created:
+            events.emit(conn, "template.created", None, {"ref": record["ref"], "agent_id": agent_id}, cfg=cfg)
+        if is_draft and not record["screened"] and to_dispatcher:
+            notices.insert(0, "Задача адресована диспетчеру: взяв её, он одобрит черновик.")
+        if created:
+            notices.append(f'Для следующих задач этого вида передавайте template: "{record["ref"]}".')
+        return _response(conn, task, record, notices, created=created)
