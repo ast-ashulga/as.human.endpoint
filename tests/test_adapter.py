@@ -421,3 +421,80 @@ def test_download(tg, net):
     assert n.requests[0][0].full_url.endswith("/getFile")
     assert json.loads(n.requests[0][0].data) == {"file_id": "F"}
     assert n.requests[1][0].full_url == f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
+
+
+# --- T49: edit_text, set_commands, get_me ---------------------------------------------------
+
+def test_fake_edit_text_changes_text_and_buttons_and_keeps_history():
+    fa = FakeAdapter()
+    mid = fa.send(5, "Счётчик: 1", [[("Дальше", "x:1")]])
+    fa.edit_text(5, mid, "Счётчик: 2", [[("Дальше", "x:2")]])
+    assert fa.last(5)["text"] == "Счётчик: 2" and fa.last(5)["buttons"] == [[("Дальше", "x:2")]]
+    fa.edit_text(5, mid, "Счётчик: 3")                                  # buttons=None — кнопки убраны
+    assert fa.last(5)["text"] == "Счётчик: 3" and fa.last(5)["buttons"] is None
+    assert [(e["chat_id"], e["message_id"], e["text"], e["buttons"]) for e in fa.edits] == [
+        (5, mid, "Счётчик: 2", [[("Дальше", "x:2")]]), (5, mid, "Счётчик: 3", None)]
+    assert fa.history(5, mid) == ["Счётчик: 1", "Счётчик: 2", "Счётчик: 3"]
+    assert len(fa.outbox) == 1                                          # правка — не новое сообщение
+
+
+def test_fake_edit_text_unknown_message_and_bad_buttons():
+    fa = FakeAdapter()
+    mid = fa.send(5, "текст")
+    with pytest.raises(TelegramError):
+        fa.edit_text(5, mid + 100, "нет такого")
+    with pytest.raises(TelegramError):
+        fa.edit_text(6, mid, "чужой чат")
+    with pytest.raises(ValueError):
+        fa.edit_text(5, mid, "кнопка", [[("Плохая", "я" * 40)]])
+    assert fa.last(5)["text"] == "текст"
+
+
+def test_fake_set_commands_and_get_me():
+    fa = FakeAdapter()
+    assert fa.get_me()["username"] == "fake_bot"
+    fa.set_commands([("tasks", "Задачи"), ("my", "Мои")])
+    assert fa.commands == [("tasks", "Задачи"), ("my", "Мои")]
+
+
+def test_edit_text_payload(tg):
+    tg._call = rec = _Recorder(True)
+    tg.edit_text(5, 40, "Новый текст", [[("Да", "y:1")]])
+    tg.edit_text(5, 40, "Без кнопок")
+    assert rec.calls[0] == ("editMessageText", {
+        "chat_id": 5, "message_id": 40, "text": "Новый текст",
+        "reply_markup": {"inline_keyboard": [[{"text": "Да", "callback_data": "y:1"}]]}})
+    assert rec.calls[1] == ("editMessageText", {"chat_id": 5, "message_id": 40, "text": "Без кнопок",
+                                                "reply_markup": {"inline_keyboard": []}})
+    assert all("parse_mode" not in p for _, p in rec.calls)
+
+
+def test_edit_text_rejects_bad_callback_data(tg):
+    tg._call = rec = _Recorder(True)
+    with pytest.raises(ValueError):
+        tg.edit_text(5, 40, "текст", [[("Кнопка", "x" * 65)]])
+    assert rec.calls == []
+
+
+def test_edit_text_ignores_not_modified_only(tg):
+    def not_modified(method, **p):
+        raise TelegramError("Bad Request: message is not modified: specified new message content ...", 400)
+    tg._call = not_modified
+    tg.edit_text(5, 40, "тот же текст")                                  # не падает
+
+    def other(method, **p):
+        raise TelegramError("Bad Request: message to edit not found", 400)
+    tg._call = other
+    with pytest.raises(TelegramError):
+        tg.edit_text(5, 40, "текст")
+
+
+def test_set_commands_and_get_me_payload(tg):
+    tg._call = rec = _Recorder(True)
+    tg.set_commands([("tasks", "Доступные задачи"), ("my", "Мои задачи")])
+    assert rec.calls[0] == ("setMyCommands", {"commands": [
+        {"command": "tasks", "description": "Доступные задачи"},
+        {"command": "my", "description": "Мои задачи"}]})
+    tg._call = rec = _Recorder({"id": 1, "username": "hep_bot", "first_name": "HEP"})
+    assert tg.get_me()["username"] == "hep_bot"
+    assert rec.calls == [("getMe", {})]

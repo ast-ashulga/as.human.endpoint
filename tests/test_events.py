@@ -206,3 +206,168 @@ def test_cancelled_taken_goes_to_executor_only(env, kind):
     emit(conn, "task.offered", task, recipients=["tg2", "tg3"], cfg=cfg)
     emit(conn, kind, task, cfg=cfg)
     assert deliveries(conn, kind) == ["tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_untaken_skips_excluded_executors(env, kind):
+    """R72: отказавшийся (`task.excluded`) не получает отмену/истечение невзятой задачи, остальные — получают."""
+    cfg, conn = env
+    reg(conn, 2, "a", ["dev.qa"])
+    reg(conn, 3, "b", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="offered", excluded=["tg3"])
+    emit(conn, "task.offered", task, recipients=["tg2", "tg3"], cfg=cfg)
+    _mark_offer_delivered(conn, task["id"], "tg2")
+    _mark_offer_delivered(conn, task["id"], "tg3")
+    data = {"reason": "r"} if kind == "task.cancelled" else {}
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg)) == ["tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_taken_executor_not_filtered_by_excluded(env, kind):
+    """R72 касается только невзятой задачи: взявший исполнитель получает событие, как раньше."""
+    cfg, conn = env
+    reg(conn, 2, "a", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="accepted", executor_id="tg2", excluded=["tg2"])
+    emit(conn, kind, task, cfg=cfg)
+    assert deliveries(conn, kind) == ["tg2"]
+
+
+def _mark_delivered_kind(conn, task_id, kind, recipient):
+    rows = conn.execute("SELECT d.event_id FROM event_delivery d JOIN events e ON e.id = d.event_id "
+                        "WHERE e.kind = ? AND e.task_id = ? AND d.recipient = ?", (kind, task_id, recipient)).fetchall()
+    with store.tx(conn):
+        for row in rows:
+            store.mark_delivered(conn, row["event_id"], recipient)
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_pending_goes_to_dispatchers_with_delivered_pending(env, kind):
+    """R88: задача не дошла до `offered` (была в `pending`) — отмена/истечение диспетчерам, которым доставлено её
+    `task.pending`; недоставленное `task.pending` и `task.pending` чужой задачи не в счёт."""
+    cfg, conn = env
+    reg(conn, 2, "d2", ["dev.qa"])
+    cfg2 = replace(cfg, dispatchers=("disp", "d2"))
+    task = make_task(conn, template_ref=QA, state="pending")
+    other = make_task(conn, template_ref=QA, state="pending")
+    data = {"reason": "r"} if kind == "task.cancelled" else {}
+    emit(conn, "task.pending", task, cfg=cfg2)                      # tg1, tg2: в очереди
+    emit(conn, "task.pending", other, cfg=cfg2)
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg2)) == []
+    _mark_delivered_kind(conn, task["id"], "task.pending", "tg1")
+    _mark_delivered_kind(conn, other["id"], "task.pending", "tg2")
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg2)) == ["tg1"]
+    _mark_delivered_kind(conn, task["id"], "task.pending", "tg2")
+    assert _recipients_of(conn, emit(conn, kind, task, data, cfg=cfg2)) == ["tg1", "tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_after_offered_ignores_pending_recipients(env, kind):
+    """R88 только для задачи без доставленного `task.offered`: после рассылки предложения — прежнее правило R40."""
+    cfg, conn = env
+    reg(conn, 2, "a", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="offered")
+    emit(conn, "task.pending", task, cfg=cfg)
+    emit(conn, "task.offered", task, recipients=["tg2"], cfg=cfg)
+    _mark_delivered_kind(conn, task["id"], "task.pending", "tg1")
+    _mark_delivered_kind(conn, task["id"], "task.offered", "tg2")
+    assert _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg)) == ["tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.cancelled", "task.expired"])
+def test_cancelled_pending_without_delivered_pending_has_no_recipients(env, kind):
+    """R88: без доставленного `task.pending` (и без `task.offered`) получателей нет."""
+    cfg, conn = env
+    task = make_task(conn, template_ref=QA, state="pending")
+    assert _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg)) == []
+
+
+# ---------------------------------------------------------------------------------------------- R76: принципал
+
+PRINCIPAL_KINDS = ["task.redo", "task.settled", "task.disputed", "task.refunded"]
+
+
+def _submitted_event(conn, task, cfg, *, delivered):
+    """`task.submitted` принципалу (получатель по мандату) — доставленный или оставшийся в очереди."""
+    event_id = emit(conn, "task.submitted", task, cfg=cfg)
+    if delivered:
+        with store.tx(conn):
+            for recipient in _recipients_of(conn, event_id):
+                store.mark_delivered(conn, event_id, recipient)
+    return event_id
+
+
+@pytest.fixture
+def penv(tmp_path):
+    """Принципал мандата — @boss (tg5, обычный человек), исполнитель tg2, диспетчер tg1."""
+    cfg, conn = init_db(tmp_path, principal_tg="@boss")
+    reg(conn, 5, "boss")
+    reg(conn, 2, "worker", ["dev.qa"])
+    return cfg, conn
+
+
+@pytest.mark.parametrize("kind", PRINCIPAL_KINDS)
+def test_principal_gets_decision_events_after_delivered_submitted(penv, kind):
+    cfg, conn = penv
+    task = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    _submitted_event(conn, task, cfg, delivered=True)
+    expected = {"task.redo": ["tg2", "tg5"], "task.settled": ["tg2", "tg5"],
+                "task.disputed": ["tg1", "tg2", "tg5"], "task.refunded": ["tg1", "tg2", "tg5"]}[kind]
+    assert _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg)) == expected
+
+
+@pytest.mark.parametrize("kind", PRINCIPAL_KINDS)
+def test_principal_without_delivered_submitted_gets_nothing(penv, kind):
+    cfg, conn = penv
+    task = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    assert "tg5" not in _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg))      # submitted не было вовсе
+    _submitted_event(conn, task, cfg, delivered=False)                                 # в очереди — не доставлено
+    assert "tg5" not in _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg))
+
+
+def test_principal_delivered_submitted_of_other_task_does_not_count(penv):
+    cfg, conn = penv
+    task = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    other = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    _submitted_event(conn, other, cfg, delivered=True)
+    assert "tg5" not in _recipients_of(conn, emit(conn, "task.settled", task, {}, cfg=cfg))
+
+
+@pytest.mark.parametrize("kind", PRINCIPAL_KINDS)
+def test_principal_same_as_executor_is_single_recipient(tmp_path, kind):
+    cfg, conn = init_db(tmp_path, principal_tg="@worker")
+    reg(conn, 2, "worker", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    _submitted_event(conn, task, cfg, delivered=True)
+    event_id = emit(conn, kind, task, {}, cfg=cfg)
+    got = _recipients_of(conn, event_id)
+    assert got == (["tg1", "tg2"] if kind in ("task.disputed", "task.refunded") else ["tg2"])
+    n = conn.execute("SELECT COUNT(*) FROM event_delivery WHERE event_id = ? AND recipient = 'tg2'",
+                     (event_id,)).fetchone()[0]
+    assert n == 1
+
+
+@pytest.mark.parametrize("kind", ["task.disputed", "task.refunded"])
+def test_principal_same_as_dispatcher_is_single_recipient(tmp_path, kind):
+    cfg, conn = init_db(tmp_path, principal_tg="@disp")           # принципал — он же диспетчер tg1
+    reg(conn, 2, "worker", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    _submitted_event(conn, task, cfg, delivered=True)
+    event_id = emit(conn, kind, task, {}, cfg=cfg)
+    assert _recipients_of(conn, event_id) == ["tg1", "tg2"]
+
+
+@pytest.mark.parametrize("kind", ["task.timeout", "task.cancelled", "task.expired"])
+def test_principal_not_added_to_other_kinds(penv, kind):
+    """R76 перечисляет четыре вида: остальные получателей не меняют."""
+    cfg, conn = penv
+    task = make_task(conn, template_ref=QA, state="accepted", executor_id="tg2")
+    _submitted_event(conn, task, cfg, delivered=True)
+    assert _recipients_of(conn, emit(conn, kind, task, {}, cfg=cfg)) == ["tg2"]
+
+
+def test_principal_not_registered_nothing_extra(tmp_path):
+    cfg, conn = init_db(tmp_path, principal_tg="@ghost")          # принципал не писал боту
+    reg(conn, 2, "worker", ["dev.qa"])
+    task = make_task(conn, template_ref=QA, state="submitted", executor_id="tg2")
+    _submitted_event(conn, task, cfg, delivered=True)
+    assert _recipients_of(conn, emit(conn, "task.settled", task, {}, cfg=cfg)) == ["tg2"]

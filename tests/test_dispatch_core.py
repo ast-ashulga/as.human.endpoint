@@ -598,3 +598,13 @@ def test_reject_failure_rolls_back_template_block(env, monkeypatch):
         dispatch.reject_pending(conn, task_id=task["id"], dispatcher_id=DISP, reason="нет", cfg=cfg)
     assert load(conn, task)["state"] == "pending" and ledger(conn)["reserved"] == task["reward"]
     assert version(conn, rec)["status"] == "draft"
+
+
+def test_list_pending_title_is_task_title_r69(env):
+    cfg, conn = env
+    rec = draft(conn, "Оценка капучино")
+    p = pending(conn, cfg, rec)
+    item = dispatch.list_pending(conn, dispatcher_id=DISP, cfg=cfg)[0]
+    assert item["id"] == p["id"]
+    assert item["title"] == p["rendered"]["title"] == "Оценка капучино"
+    assert item["template_title"] == "Оценка капучино"

@@ -4,7 +4,11 @@
 диспетчерам; `task.submitted` — принципалу (если он писал боту); `task.redo|settled|timeout` —
 исполнителю задачи; `task.disputed|refunded` — исполнителю и диспетчерам (без дублей);
 `task.cancelled|expired` — исполнителю, а по задаче, которую никто не взял, — адресатам её
-`task.offered`, которым предложение уже доставлено (R35, R40); `task.rejected|aborted` и `pay.*` — никому.
+`task.offered`, которым предложение уже доставлено, кроме отказавшихся из `task.excluded` (R35, R40, R72);
+если предложение не доставлено никому (задача была в `pending`), — диспетчерам, которым доставлено её
+`task.pending` (R88; бот только правит их карточку);
+`task.rejected|aborted` и `pay.*` — никому. К `task.redo|settled|disputed|refunded` добавляется принципал,
+если ему доставлен `task.submitted` этой задачи (R76; бот правит его карточку, нового сообщения нет).
 """
 from hep import store
 from hep.core import executors
@@ -15,6 +19,8 @@ EXECUTOR_KINDS = frozenset({"task.redo", "task.settled", "task.timeout"})
 UNTAKEN_TO_OFFERED_KINDS = frozenset({"task.cancelled", "task.expired"})
 # Исполнитель и диспетчеры
 EXECUTOR_AND_DISPATCHER_KINDS = frozenset({"task.disputed", "task.refunded"})
+# К получателям этих видов добавляется принципал, которому доставлен `task.submitted` задачи (R76)
+PRINCIPAL_DECISION_KINDS = frozenset({"task.redo", "task.settled", "task.disputed", "task.refunded"})
 # Диспетчеры
 DISPATCHER_KINDS = frozenset({"task.pending", "template.created"})
 
@@ -44,12 +50,21 @@ def _default_recipients(conn, kind: str, task: dict | None, cfg) -> list[str]:
         recipient = principal_recipient(conn, mandate) if mandate else None
         return [recipient] if recipient else []
     if kind in EXECUTOR_KINDS:
-        return [executor_id] if executor_id else []
-    if kind in UNTAKEN_TO_OFFERED_KINDS:
-        return [executor_id] if executor_id else _offer_recipients(conn, task["id"])
-    if kind in EXECUTOR_AND_DISPATCHER_KINDS:
-        return _unique(([executor_id] if executor_id else []) + dispatcher_ids(conn, _cfg(cfg)))
-    return []
+        base = [executor_id] if executor_id else []
+    elif kind in UNTAKEN_TO_OFFERED_KINDS:
+        if executor_id:
+            return [executor_id]
+        offered = _offer_recipients(conn, task["id"], task.get("excluded"))
+        if offered or _offer_delivered(conn, task["id"]):
+            return offered
+        return _pending_recipients(conn, task["id"])      # задача не дошла до `offered`: R88
+    elif kind in EXECUTOR_AND_DISPATCHER_KINDS:
+        base = ([executor_id] if executor_id else []) + dispatcher_ids(conn, _cfg(cfg))
+    else:
+        return []
+    if kind in PRINCIPAL_DECISION_KINDS:
+        base = base + _principal_after_submitted(conn, task)
+    return _unique(base)
 
 
 def _cfg(cfg):
@@ -65,12 +80,48 @@ def _unique(ids: list[str]) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def _offer_recipients(conn, task_id: str) -> list[str]:
+def _principal_after_submitted(conn, task: dict) -> list[str]:
+    """Принципал мандата задачи (`principal_recipient`), если ему доставлен (`delivered_at` не NULL) хотя бы
+    один `task.submitted` этой задачи; иначе `[]` (R76). Не получавшему «Сдано» карточку править нечего."""
+    mandate = store.doc_get(conn, "mandate", task["mandate_id"]) if task.get("mandate_id") else None
+    recipient = principal_recipient(conn, mandate) if mandate else None
+    if not recipient:
+        return []
+    row = conn.execute(
+        "SELECT 1 FROM event_delivery d JOIN events e ON e.id = d.event_id "
+        "WHERE e.kind = 'task.submitted' AND e.task_id = ? AND d.recipient = ? AND d.delivered_at IS NOT NULL LIMIT 1",
+        (task["id"], recipient),
+    ).fetchone()
+    return [recipient] if row else []
+
+
+def _offer_recipients(conn, task_id: str, excluded=()) -> list[str]:
     """Адресаты `task.offered` этой задачи, которым предложение уже доставлено (`delivered_at` не NULL),
-    без дублей (R40). Кто предложения не получил (бот выключен, доставка в очереди), об отмене не узнаёт."""
+    без дублей (R40), кроме отказавшихся (`excluded`, R72). Кто предложения не получил (бот выключен,
+    доставка в очереди), об отмене не узнаёт."""
     rows = conn.execute(
         "SELECT d.recipient FROM event_delivery d JOIN events e ON e.id = d.event_id "
         "WHERE e.kind = 'task.offered' AND e.task_id = ? AND d.delivered_at IS NOT NULL ORDER BY d.event_id, d.recipient", (task_id,),
+    ).fetchall()
+    skip = set(excluded or ())
+    return _unique([r["recipient"] for r in rows if r["recipient"] not in skip])
+
+
+def _offer_delivered(conn, task_id: str) -> bool:
+    """Доставлено ли хоть кому-то `task.offered` этой задачи (в том числе отказавшемуся)."""
+    return conn.execute(
+        "SELECT 1 FROM event_delivery d JOIN events e ON e.id = d.event_id "
+        "WHERE e.kind = 'task.offered' AND e.task_id = ? AND d.delivered_at IS NOT NULL LIMIT 1", (task_id,),
+    ).fetchone() is not None
+
+
+def _pending_recipients(conn, task_id: str) -> list[str]:
+    """Диспетчеры, которым доставлено (`delivered_at` не NULL) `task.pending` этой задачи, без дублей (R88):
+    у них осталась карточка «на одобрение», которую бот закроет строкой исхода."""
+    rows = conn.execute(
+        "SELECT d.recipient FROM event_delivery d JOIN events e ON e.id = d.event_id "
+        "WHERE e.kind = 'task.pending' AND e.task_id = ? AND d.delivered_at IS NOT NULL "
+        "ORDER BY d.event_id, d.recipient", (task_id,),
     ).fetchall()
     return _unique([r["recipient"] for r in rows])
 

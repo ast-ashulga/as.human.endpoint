@@ -6,7 +6,7 @@ from hep.core.lifecycle import abort, available_tasks, cancel_task, hide, my_tas
 from hep.core.mandate import get_mandate
 from hep.core.review import review_task
 from hep.core.timers import sweep
-from hep.core.views import executor_view, get_task, list_tasks, task_photos
+from hep.core.views import executor_view, get_task, list_tasks, task_photos, wallet_view
 from hep.templates import find_for_mandate as find_templates
 from hep.templates import get_for_mandate as get_template
 
@@ -16,7 +16,7 @@ __all__ = [
     "find_templates", "get_template", "task_photos",
     # исполнитель (бот)
     "register_executor", "get_executor", "is_dispatcher", "available_tasks", "my_tasks",
-    "take", "hide", "abort", "submit", "executor_view",
+    "take", "hide", "abort", "submit", "executor_view", "wallet_view",
     # таймеры
     "sweep",
 ]

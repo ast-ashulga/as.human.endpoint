@@ -211,3 +211,52 @@ def test_through_dialog_engine(env, cfg, bot_harness):
     assert bot.adapter.outbox[n]["kind"] == "remove_keyboard" and "м от места" in bot.adapter.outbox[n]["text"]
     doc = store.doc_get(env, "dialog", f"tg{CHAT}")                   # слот закрыт, диалог пошёл дальше
     assert doc["index"] == 1 and doc["answers"]["checkin"]["within"] is True
+
+
+# --- T52 / R75: доработка — прежняя геопозиция и «↩️ Оставить как было» --------------------------------------------
+
+PREV = {"lat": NEAR[0], "lon": NEAR[1], "at": "2026-11-13T09:00:00+00:00", "live": False,
+        "distance_m": 64, "within": True}
+KEEP = ("↩️ Оставить как было", "kp:{tid}:0")
+
+
+def _with_previous(view):
+    v = dict(view)
+    v["previous"] = {"value": PREV, "text": "Было: " + location_ui.summary({}, PREV),
+                     "keep": [(KEEP[0], KEEP[1].format(tid=view["task_id"]))]}
+    return v
+
+
+def test_redo_ask_offers_keep_in_separate_message(adapter, cfg, view, slot):
+    ctx = app.Ctx(None, adapter, cfg, {"id": f"tg{CHAT}"}, False, InText(CHAT, text="x"))
+    location_ui.ask(ctx, _with_previous(view), slot, 0, {})
+    assert [m["kind"] for m in adapter.outbox] == ["request_location", "text"]
+    keep = adapter.last(CHAT)
+    assert keep["text"] == "Было: 📍 64 м от места"
+    assert keep["buttons"] == [[(KEEP[0], f"kp:{view['task_id']}:0")]]
+
+
+def test_redo_ask_optional_keep_and_skip_in_one_message(adapter, cfg, view, slot):
+    ctx = app.Ctx(None, adapter, cfg, {"id": f"tg{CHAT}"}, False, InText(CHAT, text="x"))
+    location_ui.ask(ctx, _with_previous(view), dict(slot, optional=True), 0, {})
+    assert len(adapter.outbox) == 2
+    assert adapter.last(CHAT)["buttons"] == [[(KEEP[0], f"kp:{view['task_id']}:0")], slot_ui.skip_row(view, 0)]
+
+
+def test_on_keep_removes_location_keyboard(adapter, cfg, slot):
+    ctx = app.Ctx(None, adapter, cfg, {"id": f"tg{CHAT}"}, False, InText(CHAT, text="x"))
+    location_ui.on_keep(ctx, slot, PREV)
+    msg = adapter.last(CHAT)
+    assert msg["kind"] == "remove_keyboard" and "Оставлено" in msg["text"]
+
+
+def test_on_keep_survives_remove_keyboard_failure(adapter, cfg, slot, monkeypatch, caplog):
+    """T55: сбой remove_keyboard не должен ронять «Оставить как было» — ответ сохраняется, в логе предупреждение."""
+    def down(chat_id, text):
+        raise RuntimeError("сеть недоступна")
+
+    monkeypatch.setattr(adapter, "remove_keyboard", down)
+    ctx = app.Ctx(None, adapter, cfg, {"id": f"tg{CHAT}"}, False, InText(CHAT, text="x"))
+    with caplog.at_level("WARNING", logger="hep.bot"):
+        location_ui.on_keep(ctx, slot, PREV)                    # не бросает
+    assert any("геопозиц" in r.getMessage() for r in caplog.records)

@@ -95,9 +95,67 @@ def test_tasks_shows_at_most_ten(env):
     assert "2" in bot.last_text(2) and not bot.adapter.last(2)["buttons"]
 
 
+def test_tasks_without_work_has_no_work_line(env):
+    cfg, conn, bot = env
+    mk(conn, cfg)
+    mk(conn, cfg, "submitted", executor_id="tg2", ever_submitted=1)     # на проверке — не «в работе»
+    bot.send_text(2, "/tasks")
+    assert not any("в работе" in t for t in bot.texts(2))
+
+
+def test_tasks_empty_with_one_in_work_mentions_it(env):
+    """R78: при пустом списке тоже — «У вас в работе: „<название>“ — /my» (R69: название задачи)."""
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    title = core.executor_view(conn, acc["id"])["title"]
+    bot.send_text(2, "/tasks")
+    assert bot.texts(2) == [f"Сейчас заданий нет. Пришлю, когда появятся\nУ вас в работе: „{title}“ — /my"]
+
+
+def _offer_views_even_when_busy(monkeypatch, conn, tasks):
+    """`core.available_tasks` занятому исполнителю ничего не отдаёт (eligible_executors); подставляем виды,
+    чтобы проверить хвост /tasks, когда предложения всё же есть."""
+    views = [core.executor_view(conn, t["id"]) for t in tasks]
+    monkeypatch.setattr(core, "available_tasks", lambda *_a, **_k: views)
+
+
+def test_tasks_with_offers_and_work_ends_with_work_line(env, monkeypatch):
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    offer = mk(conn, cfg)
+    _offer_views_even_when_busy(monkeypatch, conn, [offer])
+    title = core.executor_view(conn, acc["id"])["title"]
+    bot.send_text(2, "/tasks")
+    assert offers_sent(bot, 2) == [f"take:{offer['id']}"]
+    last = bot.adapter.last(2)
+    assert last["text"] == f"У вас в работе: „{title}“ — /my" and not last["buttons"]
+
+
+def test_tasks_more_line_and_work_line(env, monkeypatch):
+    cfg, conn, bot = env
+    offers = [mk(conn, cfg) for _ in range(12)]
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    _offer_views_even_when_busy(monkeypatch, conn, offers)
+    bot.send_text(2, "/tasks")
+    assert len(offers_sent(bot, 2)) == 10
+    last = bot.texts(2)[-1]
+    assert last.startswith("И ещё заданий: 2") and last.endswith(
+        "У вас в работе: „" + core.executor_view(conn, acc["id"])["title"] + "“ — /my")
+
+
+def test_tasks_several_in_work_counts_them(env):
+    cfg, conn, bot = env
+    mk(conn, cfg, "accepted", executor_id="tg2")
+    mk(conn, cfg, "accepted", executor_id="tg2", redo_count=1, ever_submitted=1)
+    bot.send_text(2, "/tasks")
+    assert bot.texts(2)[-1].endswith("У вас в работе 2 задания — /my")
+    assert "„" not in bot.texts(2)[-1]
+
+
 # ---------------------------------------------------------------------------------------------- /my
 
 def test_my_shows_continue_and_abort(env):
+    """R78: по каждой задаче — название, состояние, «💰 придёт N ħ», срок; кнопки прежние."""
     cfg, conn, bot = env
     acc = mk(conn, cfg, "accepted", executor_id="tg2")
     sub = mk(conn, cfg, "submitted", executor_id="tg2", ever_submitted=1)
@@ -108,13 +166,92 @@ def test_my_shows_continue_and_abort(env):
     by_id = {}
     for m in msgs:
         by_id[acc["id"] if m["buttons"] else sub["id"]] = m
-    title = core.executor_view(conn, acc["id"])["title"]
+    view = core.executor_view(conn, acc["id"])
     complete_by = clock.fmt_local(clock.parse_iso(load(conn, acc["id"])["complete_by"]), cfg.tz)
     review_by = clock.fmt_local(clock.parse_iso(load(conn, sub["id"])["review_by"]), cfg.tz)
-    assert by_id[acc["id"]]["text"] == f"{title} — сдать до {complete_by}"
+    assert by_id[acc["id"]]["text"] == f"{view['title']}\nв работе\n💰 придёт {view['net']} ħ\nСдать до {complete_by}"
     assert by_id[acc["id"]]["buttons"] == [[("▶️ Продолжить", f"my:{acc['id']}"), ("Отказаться", f"abort:{acc['id']}")]]
-    assert by_id[sub["id"]]["text"] == f"{title} — на проверке до {review_by}"
+    assert by_id[sub["id"]]["text"] == f"{view['title']}\nна проверке до {review_by}\n💰 придёт {view['net']} ħ"
     assert not by_id[sub["id"]]["buttons"]
+
+
+def test_my_accepted_shows_dialog_step(env):
+    """«в работе, шаг k» — k из документа диалога, если он про эту задачу (index + 1)."""
+    cfg, conn, bot = env
+    tid = mk(conn, cfg, "offered", ref=REVIEW)["id"]
+    executors.set_skills(conn, "tg2", ["dev.review"])
+    bot.press(2, f"take:{tid}")
+    bot.adapter.outbox.clear()
+    bot.send_text(2, "/my")
+    assert bot.texts(2)[0].splitlines()[1] == "в работе, шаг 1"
+    with store.tx(conn):
+        doc = store.doc_get(conn, "dialog", "tg2")
+        doc["index"] = 2
+        store.doc_put(conn, "dialog", "tg2", doc)
+    bot.adapter.outbox.clear()
+    bot.send_text(2, "/my")
+    assert bot.texts(2)[0].splitlines()[1] == "в работе, шаг 3"
+
+
+def test_my_ignores_dialog_of_other_task(env):
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    with store.tx(conn):
+        store.doc_put(conn, "dialog", "tg2", {"task_id": "tsk_other", "phase": "slots", "index": 4,
+                                              "answers": {}, "scratch": {}, "await": None})
+    bot.send_text(2, "/my")
+    assert bot.texts(2)[0].splitlines()[1] == "в работе"
+    assert "шаг" not in bot.texts(2)[0]
+
+
+def test_my_dialog_summary_phase_has_no_step_number(env):
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    with store.tx(conn):
+        store.doc_put(conn, "dialog", "tg2", {"task_id": acc["id"], "phase": "summary", "index": 3,
+                                              "answers": {}, "scratch": {}, "await": None})
+    bot.send_text(2, "/my")
+    line = bot.texts(2)[0].splitlines()[1]
+    assert line.startswith("в работе") and "шаг 4" not in line
+
+
+def test_my_disputed_state_text(env, monkeypatch):
+    """«спор — решит диспетчер»: `core.my_tasks` споров не отдаёт, но вид с `state=disputed` текст получает."""
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    real = core.my_tasks
+
+    def fake(conn_, executor_id):
+        return [dict(v, state="disputed") for v in real(conn_, executor_id)]
+
+    monkeypatch.setattr(core, "my_tasks", fake)
+    bot.send_text(2, "/my")
+    msg = bot.adapter.last(2)
+    net = core.executor_view(conn, acc["id"])["net"]
+    # R89: деньги по спору не обещаются — одна строка вместо «спор» + «💰 придёт»
+    assert msg["text"].splitlines()[1:] == [f"⚖️ спор — решит диспетчер; в вашу пользу — {net} ħ"]
+    assert not msg["buttons"]
+
+
+def test_my_real_disputed_task(env):
+    """`core.my_tasks` отдаёт и `disputed` (T38): строка спора без «💰 придёт» и без кнопок."""
+    cfg, conn, bot = env
+    task = mk(conn, cfg, "disputed", executor_id="tg2", ever_submitted=1)
+    bot.send_text(2, "/my")
+    msg = bot.adapter.last(2)
+    net = core.executor_view(conn, task["id"])["net"]
+    assert msg["text"] == f"{core.executor_view(conn, task['id'])['title']}\n⚖️ спор — решит диспетчер; в вашу пользу — {net} ħ"
+    assert "💰" not in msg["text"] and not msg["buttons"]
+
+
+def test_my_redo_task_keeps_buttons_and_step(env):
+    cfg, conn, bot = env
+    tid = mk(conn, cfg, "accepted", ref=REVIEW, executor_id="tg2", ever_submitted=1, redo_count=1,
+             extra={"last_comment": "добавьте ссылку"})["id"]
+    bot.send_text(2, "/my")
+    msg = bot.adapter.last(2)
+    assert msg["buttons"][0][0] == ("▶️ Продолжить", f"my:{tid}")
+    assert msg["text"].splitlines()[1] == "в работе"
 
 
 def test_my_empty(env):
@@ -171,7 +308,54 @@ def test_wallet_after_settle(env):
     bot.adapter.outbox.clear()
     bot.send_text(2, "/wallet")
     text = bot.texts(2)[0]                                            # дальше — уведомление о приёмке
-    assert f"{net} ħ" in text and f"+{net}" in text
+    assert f"Баланс: {net} ħ" in text and f"+{net} ħ — за „{core.executor_view(conn, task['id'])['title']}“" in text
+    when = clock.fmt_local(clock.parse_iso(core.wallet_view(conn, "tg2")["movements"][0]["at"]), cfg.tz)
+    assert f"({when})" in text
+    assert "Ожидается" not in text and "deal_" not in text
+
+
+def test_wallet_pending_line_for_tasks_in_work(env):
+    """R78/№18: «Ожидается: N ħ» — по задачам accepted|submitted (wallet_view.pending); 0 — строки нет."""
+    cfg, conn, bot = env
+    bot.send_text(2, "/wallet")
+    assert "Ожидается" not in bot.last_text(2)
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    sub = mk(conn, cfg, "submitted", executor_id="tg2", ever_submitted=1)
+    pending = core.executor_view(conn, acc["id"])["net"] + core.executor_view(conn, sub["id"])["net"]
+    assert pending > 0 and core.wallet_view(conn, "tg2")["pending"] == pending
+    bot.send_text(2, "/wallet")
+    lines = bot.last_text(2).splitlines()
+    assert lines[0] == "Баланс: 0 ħ" and lines[1] == f"Ожидается: {pending} ħ"
+
+
+def test_wallet_disputed_line_apart_from_pending(env):
+    """R89: задачи в споре — «На споре: N ħ», в «Ожидается» не входят; 0 — строки нет."""
+    cfg, conn, bot = env
+    acc = mk(conn, cfg, "accepted", executor_id="tg2")
+    bot.send_text(2, "/wallet")
+    assert "На споре" not in bot.last_text(2)
+    disp = mk(conn, cfg, "disputed", executor_id="tg2", ever_submitted=1)
+    pending, disputed = core.executor_view(conn, acc["id"])["net"], core.executor_view(conn, disp["id"])["net"]
+    bot.send_text(2, "/wallet")
+    lines = bot.last_text(2).splitlines()
+    assert lines[:3] == ["Баланс: 0 ħ", f"Ожидается: {pending} ħ", f"На споре: {disputed} ħ"]
+
+
+def test_wallet_only_disputed(env):
+    cfg, conn, bot = env
+    disp = mk(conn, cfg, "disputed", executor_id="tg2", ever_submitted=1)
+    bot.send_text(2, "/wallet")
+    lines = bot.last_text(2).splitlines()
+    assert lines[:3] == ["Баланс: 0 ħ", f"На споре: {core.executor_view(conn, disp['id'])['net']} ħ", ""]
+
+
+def test_wallet_movement_without_title_keeps_memo(env):
+    cfg, conn, bot = env
+    with store.tx(conn):
+        haatpay.mint(conn, "executor:tg2", 10, "подарок")
+    bot.send_text(2, "/wallet")
+    text = bot.last_text(2)
+    assert "+10 ħ — подарок (" in text and "за „" not in text
 
 
 def test_wallet_shows_only_five_movements(env):

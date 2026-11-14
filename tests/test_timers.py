@@ -184,6 +184,22 @@ def test_timeout_during_redo_returns_submitted(env):
     assert event_data(conn, t["id"], "task.timeout") == [{"outcome": "returned"}]
 
 
+def test_timeout_during_redo_emits_submitted_to_principal(tmp_path, frozen_clock, monkeypatch):
+    """R87: таймаут доработки возвращает задачу в `submitted` и эмитит `task.submitted` принципалу (порядок:
+    `task.submitted`, затем `task.timeout` исполнителю — оба в той же транзакции)."""
+    cfg, conn = init_db(tmp_path, principal_tg="@boss")
+    hep_env(monkeypatch, cfg)
+    for chat, name in ((2, "u2"), (5, "boss")):
+        executors.register_executor(conn, chat_id=chat, username=name, name=name)
+    t = mk(conn, cfg, state="accepted", executor_id="tg2", ever_submitted=1, redo_count=1, result=RESULT)
+    clock.advance(timedelta(hours=12))
+    assert apply(conn, t["id"]) == 1
+    assert kinds(conn, t["id"]) == ["task.submitted", "task.timeout"]
+    assert recipients(conn, t["id"], "task.submitted") == ["tg5"]
+    assert recipients(conn, t["id"], "task.timeout") == ["tg2"]
+    assert load(conn, t["id"])["state"] == "submitted"
+
+
 def test_redo_not_submitted_by_deadline_auto_settles(env):
     """R46(b): `accepted` с прежним результатом и `now >= deadline_at` (complete_by не задан) → `review.auto_settle`."""
     cfg, conn = env
@@ -429,3 +445,24 @@ def test_apply_due_warns_when_steps_exhausted(env, monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="hep.timers"):
         assert apply(conn, t["id"]) == 1
     assert any(t["id"] in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+
+
+# ---------- R84: review_by после redo ----------
+
+def test_redo_clears_review_by_and_timeout_sets_it_again(env):
+    """После `redo` у `accepted` нет `review_by` (R84): sweep её не трогает; `complete_by` вышел →
+    обратно в `submitted` с новым `review_by` (правило 1 протокола), и только он закрывает автоприёмкой."""
+    from hep.core import review_task
+    cfg, conn = env
+    t = mk(conn, cfg, state="submitted", executor_id="tg2", ever_submitted=1, result=RESULT)
+    assert t["review_by"] is not None
+    review_task(conn, task_id=t["id"], decision="redo", comment="поправьте", actor="agent",
+                actor_id="agent-1", mandate_id=MND, cfg=cfg)
+    task = load(conn, t["id"])
+    assert task["state"] == "accepted" and task["review_by"] is None
+    clock.advance(timedelta(hours=11))
+    assert timers.sweep(conn) == 0 and load(conn, t["id"])["review_by"] is None
+    clock.advance(timedelta(hours=1))                                   # complete_by
+    assert timers.sweep(conn) == 1
+    task = load(conn, t["id"])
+    assert task["state"] == "submitted" and task["review_by"] == clock.iso(clock.now() + timedelta(hours=12))

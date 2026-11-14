@@ -11,10 +11,12 @@ from .errors import HepError
 SLOT_TYPES = ("text", "photo", "location", "choice", "checklist", "url")
 
 CLEAN_MAX_LEN = 1000
+TITLE_MAX_LEN = 120                   # отрендеренное название задачи (R69a)
 EARTH_RADIUS_M = 6_371_000
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.]*)\}")
 _URL = re.compile(r"https?://\S+")
 _SPACES = re.compile(r"[ \t]+")
+_ANY_SPACE = re.compile(r"\s+")
 _URL_MSG = "Нужна ссылка, начинающаяся с http:// или https://"
 
 
@@ -56,6 +58,16 @@ def _subst(brief: str, input: dict) -> str:
         return "" if v is None else clean(str(v))
 
     return _SPACES.sub(" ", _PLACEHOLDER.sub(repl, brief)).strip()
+
+
+def _title(template_content: dict, input: dict) -> str:
+    """Название задачи (R69, R69a): `task_title` — через `_subst`, затем любые пробельные символы (и `\n`) — один
+    пробел, длиннее `TITLE_MAX_LEN` — обрезка с «…». Без `task_title` — `title` шаблона как есть."""
+    task_title = template_content.get("task_title")
+    if not task_title:
+        return template_content.get("title") or ""
+    text = _ANY_SPACE.sub(" ", _subst(task_title, input)).strip()
+    return text if len(text) <= TITLE_MAX_LEN else text[:TITLE_MAX_LEN - 1].rstrip() + "…"
 
 
 def _bad_input(message: str, path: str) -> HepError:
@@ -104,8 +116,10 @@ def _render_near(slot: dict, input: dict) -> dict:
 
 
 def render(template_content: dict, input: dict) -> dict:
-    """{brief, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
+    """{brief, title, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
     {путь} в brief заменяется clean(str(значение)); отсутствующее необязательное поле → ''.
+    title — название задачи (R69, R69a): `task_title` шаблона с той же подстановкой и очисткой, что brief, все
+    пробельные символы — один пробел, не длиннее 120 (обрезка с «…»); без `task_title` — `title` шаблона как есть.
     Несколько пробелов подряд схлопываются. items берутся из items или get_path(input, items_from).
     near: из near.from (путь к {lat, lon, radius_m?}) или near.lat/lon; radius_m из near или из объекта;
     strict по умолчанию False. Нет items_from / near.from в input, нечисловые lat/lon/radius_m или strict без radius_m →
@@ -116,7 +130,8 @@ def render(template_content: dict, input: dict) -> dict:
             items[slot["name"]] = _render_items(slot, input)
         if slot.get("type") == "location" and slot.get("near"):
             near[slot["name"]] = _render_near(slot, input)
-    return {"brief": _subst(template_content.get("brief", ""), input), "items": items, "near": near}
+    return {"brief": _subst(template_content.get("brief", ""), input), "title": _title(template_content, input),
+            "items": items, "near": near}
 
 
 # --- when --------------------------------------------------------------------

@@ -13,7 +13,13 @@ def _buttons(task: dict, slot: dict, idx: int) -> list[list[tuple[str, str]]]:
 
 
 def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
-    ctx.reply(slot_ui.header(task, idx) + slot["prompt"], _buttons(task, slot, idx))
+    """В доработке (R75) — «Было: …» и под вариантами кнопка «↩️ Оставить как было» (`task['previous']`)."""
+    text, buttons = slot_ui.header(task, idx) + slot["prompt"], _buttons(task, slot, idx)
+    previous = task.get("previous")
+    if previous:
+        text += "\n" + previous["text"]
+        buttons.append(list(previous["keep"]))
+    ctx.reply(text, buttons)
 
 
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]:

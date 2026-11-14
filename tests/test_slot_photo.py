@@ -37,17 +37,21 @@ def adapter():
 class Driver:
     """Прямые вызовы модуля: каждое событие превращается в ctx и handle, state живёт между вызовами."""
 
-    def __init__(self, adapter, cfg, slot_cfg):
+    def __init__(self, adapter, cfg, slot_cfg, previous=None):
         self.adapter, self.cfg, self.slot, self.state = adapter, cfg, slot_cfg, {}
+        self.task = task()
+        if previous is not None:                            # доработка: движок кладёт прежний ответ в task (R75)
+            self.task["previous"] = {"value": previous, "text": f"Было: {photo.summary(slot_cfg, previous)}",
+                                     "keep": [("↩️ Оставить как было", f"kp:{TID}:0")]}
 
     def ctx(self, ev):
         return app.Ctx(None, self.adapter, self.cfg, {"id": f"tg{CHAT}"}, False, ev)
 
     def ask(self):
-        photo.ask(self.ctx(InText(CHAT)), task(), self.slot, 0, self.state)
+        photo.ask(self.ctx(InText(CHAT)), self.task, self.slot, 0, self.state)
 
     def feed(self, ev):
-        return photo.handle(self.ctx(ev), task(), self.slot, 0, self.state, ev)
+        return photo.handle(self.ctx(ev), self.task, self.slot, 0, self.state, ev)
 
     def photo(self, fid, content, **kw):
         self.adapter.files[fid] = content
@@ -60,14 +64,20 @@ class Driver:
     def last(self) -> dict:
         return self.adapter.last(CHAT)
 
+    @property
+    def counter(self) -> dict:
+        """Сообщение-счётчик слота (R79): одно на слот, бот его правит."""
+        mid = self.state["counter"]
+        return next(m for m in self.adapter.outbox if m["chat_id"] == CHAT and m["message_id"] == mid)
+
     def data(self) -> list[str]:
         return [d for _, d in self.adapter.buttons(CHAT)] if self.last["buttons"] else []
 
 
 @pytest.fixture
 def drv(adapter, cfg):
-    def make(**kw):
-        return Driver(adapter, cfg, slot(**kw))
+    def make(previous=None, **kw):
+        return Driver(adapter, cfg, slot(**kw), previous)
     return make
 
 
@@ -80,16 +90,15 @@ def test_counts_until_min_then_done_button(drv):
     d.ask()
     assert PROMPT in d.last["text"]
     assert d.press("skip") == ("stay", None)               # min > 0: пропуска нет
-    assert d.photo("f1", b"one") == ("stay", None)
-    assert "Фото 1, нужно минимум 3" in d.last["text"] and not d.last["buttons"]
+    assert d.photo("f1", b"one") == ("stay", None)          # R79: счётчик — вопрос слота, правится на месте
+    assert "Фото 1, нужно минимум 3" in d.counter["text"] and not d.counter["buttons"]
     assert d.photo("f2", b"two") == ("stay", None)
-    assert "Фото 2, нужно минимум 3" in d.last["text"] and not d.last["buttons"]
+    assert "Фото 2, нужно минимум 3" in d.counter["text"] and not d.counter["buttons"]
     assert d.press("done") == ("stay", None)               # рано: минимума нет
     assert "нужно минимум 3" in d.last["text"]
     assert d.photo("f3", b"three") == ("stay", None)
-    assert "Фото 3/10" in d.last["text"]
-    assert d.data() == [f"ph:{TID}:0:done"]
-    assert [lbl for lbl, _ in adapter_buttons(d)] == ["✅ Готово"]
+    assert "Фото 3/10" in d.counter["text"]                 # R79: счётчик правится на месте, а не шлётся заново
+    assert d.counter["buttons"] == [[("✅ Готово", f"ph:{TID}:0:done")]]
     status, value = d.press("done")
     assert status == "done" and [a["bytes"] for a in value] == [3, 3, 5]
 
@@ -119,7 +128,7 @@ def test_duplicate_photo_ignored(drv):
     assert "Это фото уже есть" in d.last["text"]
     assert len(d.state["photos"]) == 1
     d.photo("f3", b"other")
-    assert "Фото 2/10" in d.last["text"]
+    assert "Фото 2/10" in d.counter["text"]                 # R79: счётчик — прежнее сообщение
 
 
 def test_skip_when_min_zero(drv):
@@ -138,7 +147,7 @@ def test_skip_ignored_after_photos(drv):
     d = drv(min=0, optional=True)
     d.photo("f1", b"x")
     assert d.press("skip") == ("stay", None)
-    assert d.state["photos"] and d.data() == [f"ph:{TID}:0:done"]
+    assert d.state["photos"] and [b for _, b in adapter_buttons(d)] == [f"ph:{TID}:0:done"]   # кнопка — на счётчике
 
 
 def test_optional_with_min_uses_engine_skip(drv):
@@ -292,3 +301,172 @@ def test_restart_keeps_collected_photos(dialog, env, adapter, cfg):
     answers = store.doc_get(env, "dialog", "tg1")["answers"]["pics"]
     assert [a["bytes"] for a in answers] == [5, 6]
     assert all((cfg.media_dir / tid / f"{a['sha256']}.jpg").exists() for a in answers)
+
+
+# --- T52 / R79: одно сообщение-счётчик, максимум; R75: доработка ---------------------------------------------------
+
+def art(n) -> dict:
+    return {"sha256": f"{n:064x}", "received_at": "2026-11-13T09:00:00+00:00", "source": "telegram_photo",
+            "bytes": 1, "path": f"/x/{n}.jpg"}
+
+
+def test_counter_is_one_edited_message(drv):
+    d = drv(min=3)
+    d.ask()
+    assert len(d.adapter.outbox) == 1
+    asked = d.last["message_id"]
+    for n in (1, 2, 3):
+        d.photo(f"f{n}", b"p%d" % n)
+    assert len(d.adapter.outbox) == 1 and d.state["counter"] == asked
+    hist = d.adapter.history(CHAT, asked)
+    assert PROMPT in hist[0]
+    assert "Фото 1, нужно минимум 3" in hist[1] and "Фото 2, нужно минимум 3" in hist[2] and "Фото 3/10" in hist[3]
+    assert d.data() == [f"ph:{TID}:0:done"]
+
+
+def test_counter_without_message_id_sends_new_then_edits(drv):
+    """Старый диалог (до T52) — `message_id` счётчика нет: первое фото даёт новое сообщение, дальше оно правится."""
+    d = drv()
+    d.photo("f1", b"a")
+    assert len(d.adapter.outbox) == 1 and "Фото 1/10" in d.counter["text"]
+    d.photo("f2", b"b")
+    assert len(d.adapter.outbox) == 1 and "Фото 2/10" in d.counter["text"]
+
+
+def test_counter_edit_failure_falls_back_to_new_message(drv):
+    d = drv()
+    d.state["counter"] = 999                                # сообщения нет (удалено, другой чат)
+    d.photo("f1", b"a")
+    assert len(d.adapter.outbox) == 1 and d.state["counter"] == d.last["message_id"]
+    assert "Фото 1/10" in d.last["text"]
+
+
+def test_reask_moves_counter_and_clears_old_buttons(drv):
+    d = drv()
+    d.ask()
+    d.photo("f1", b"a")
+    old = d.state["counter"]
+    d.ask()                                                 # «Продолжить» / перезапуск: вопрос заново
+    assert d.state["counter"] == d.last["message_id"] != old
+    assert (CHAT, old) in d.adapter.cleared
+    assert "Фото 1/10" in d.last["text"]
+
+
+def test_max_says_so_and_moves_on(drv):
+    d = drv(max=2)
+    d.ask()
+    d.photo("f1", b"a")
+    status, value = d.photo("f2", b"b")
+    assert status == "done" and len(value) == 2
+    assert d.last["text"] == "Это максимум — 2 фото"
+    assert d.counter["buttons"] is None and "Фото 2/2" in d.counter["text"]
+
+
+def test_redo_previous_photos_counted(drv):
+    d = drv(min=3, previous=[art(1), art(2), art(3)])
+    d.ask()
+    assert "Было: 3 фото" in d.last["text"] and "Фото 3/10" in d.last["text"]
+    assert [lbl for lbl, _ in adapter_buttons(d)] == ["✅ Готово", "🗑 Переснять"]
+    assert d.data() == [f"ph:{TID}:0:done", f"ph:{TID}:0:reset"]
+    d.photo("f4", b"four")
+    assert "Фото 4/10" in d.counter["text"] and len(d.adapter.outbox) == 1
+    status, value = d.press("done")
+    assert status == "done" and [a["sha256"] for a in value[:3]] == [art(n)["sha256"] for n in (1, 2, 3)]
+    assert len(value) == 4
+
+
+def test_redo_done_right_away_keeps_previous(drv):
+    d = drv(min=3, previous=[art(1), art(2), art(3)])
+    d.ask()
+    status, value = d.press("done")
+    assert status == "done" and value == [art(1), art(2), art(3)]
+
+
+def test_redo_reshoot_resets_set(drv):
+    d = drv(min=3, previous=[art(1), art(2), art(3)])
+    d.ask()
+    assert d.press("reset") == ("stay", None)
+    assert d.state["photos"] == [] and d.state                # пустой набор хранится: прежние не вернутся
+    assert "Фото 3" not in d.counter["text"] and not d.counter["buttons"]
+    d.ask()                                                 # повтор вопроса после «Переснять» — прежних нет
+    assert "Фото" not in d.last["text"].split("\n")[-1]
+    d.photo("f1", b"x")
+    assert "Фото 1, нужно минимум 3" in d.counter["text"]
+
+
+def test_redo_previous_at_max_extra_photo_waits(drv):
+    d = drv(max=2, previous=[art(1), art(2)])
+    d.ask()
+    assert d.photo("f3", b"three") == ("stay", None)
+    assert d.last["text"].startswith("Это максимум — 2 фото") and len(d.state["photos"]) == 2
+
+
+def test_redo_previous_duplicate_photo(drv, cfg):
+    content = b"same-bytes"
+    prev = [dict(art(1), sha256=hashlib.sha256(content).hexdigest())]
+    d = drv(previous=prev)
+    d.ask()
+    assert d.photo("f1", content) == ("stay", None)
+    assert d.last["text"] == "Это фото уже есть" and len(d.state["photos"]) == 1
+
+
+def test_long_prompt_counter_still_edited(drv):
+    d = drv(prompt="я" * 5000)
+    d.ask()
+    d.photo("f1", b"a")
+    d.photo("f2", b"b")
+    assert len(d.adapter.outbox) == 1 and len(d.counter["text"]) <= 4096
+
+
+# --- T55: одна живая кнопка на экране -----------------------------------------------------------------------------
+
+def _live_buttons(d):
+    return [m for m in d.adapter.outbox if m["chat_id"] == CHAT and m["buttons"]]
+
+
+def test_failed_counter_edit_clears_buttons_of_old_counter(drv, monkeypatch):
+    d = drv()
+    d.photo("f1", b"one")
+    old_mid = d.state["counter"]
+    assert d.counter["buttons"]                                  # у счётчика есть «Готово»
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("Bad Request: message can't be edited")
+
+    monkeypatch.setattr(d.adapter, "edit_text", broken)
+    d.photo("f2", b"two")
+    assert d.state["counter"] != old_mid                         # новое сообщение стало счётчиком
+    assert (CHAT, old_mid) in d.adapter.cleared                  # у старого кнопки убраны
+    assert len(_live_buttons(d)) == 1 and _live_buttons(d)[0]["message_id"] == d.state["counter"]
+
+
+def test_failed_counter_edit_and_failed_clear_buttons_still_sends_new_counter(drv, monkeypatch, caplog):
+    d = drv()
+    d.photo("f1", b"one")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("сеть")
+
+    monkeypatch.setattr(d.adapter, "edit_text", broken)
+    monkeypatch.setattr(d.adapter, "clear_buttons", broken)
+    with caplog.at_level("WARNING", logger="hep.bot"):
+        assert d.photo("f2", b"two") == ("stay", None)           # best-effort: не падает
+    assert "Фото 2/10" in d.counter["text"]
+
+
+def test_early_done_in_redo_edits_counter_and_hints_without_buttons(drv):
+    d = drv(min=3, previous=[art(1), art(2)])                    # прежних 2 из 3: «Готово» ещё нет, «Переснять» есть
+    d.ask()
+    d.press("done")                                              # рано: минимума нет
+    assert "нужно минимум 3" in d.last["text"] and not d.last["buttons"]
+    assert len(_live_buttons(d)) == 1 and _live_buttons(d)[0]["message_id"] == d.state["counter"]
+    assert [d_ for _, d_ in d.counter["buttons"][0]] == [f"ph:{TID}:0:reset"]
+
+
+def test_early_skip_with_photos_does_not_add_second_done_button(drv):
+    d = drv()
+    d.photo("f1", b"one")
+    assert d.press("skip") == ("stay", None)                     # «Пропустить» при уже присланных фото
+    assert "Фото 1/10" in d.last["text"] and not d.last["buttons"]
+    assert len(_live_buttons(d)) == 1 and _live_buttons(d)[0]["message_id"] == d.state["counter"]
+    assert [d_ for _, d_ in d.counter["buttons"][0]] == [f"ph:{TID}:0:done"]

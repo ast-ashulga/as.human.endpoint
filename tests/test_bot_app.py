@@ -473,3 +473,212 @@ def test_run_forever_log_never_contains_token(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="hep.bot"):
         b.run_forever()
     assert "123:SECRET" not in caplog.text and "***" in caplog.text
+
+
+# --- T49: реестр карточек (R76) ------------------------------------------------------------------------------
+
+def test_card_registry_roundtrip_and_forget(bot, adapter, conn, dialog_calls):
+    holder = []
+    app.command("c")(lambda ctx: holder.append(ctx))
+    adapter.push_text(7, "/c")
+    bot.step(0)
+    ctx = holder[0]
+    assert ctx.cards("tsk_1") == []
+    ctx.remember_card("tsk_1", "executor", "offer", 11)
+    ctx.remember_card("tsk_1", "principal", "submitted", 12, chat_id=99)
+    ctx.remember_card("tsk_2", "executor", "offer", 13)
+    assert ctx.cards("tsk_1") == [{"chat_id": 7, "message_id": 11, "role": "executor", "kind": "offer"},
+                                  {"chat_id": 99, "message_id": 12, "role": "principal", "kind": "submitted"}]
+    assert store.doc_get(conn, "cards", "tsk_1") is not None            # хранится в doc('cards', task_id)
+    ctx.remember_card("tsk_1", "executor", "offer2", 11)                 # тот же (chat, message) — перезапись
+    assert [c["kind"] for c in ctx.cards("tsk_1") if c["message_id"] == 11] == ["offer2"]
+    ctx.forget_cards("tsk_1", [(7, 11), (7, 555)])
+    assert [c["message_id"] for c in ctx.cards("tsk_1")] == [12]
+    assert [c["message_id"] for c in ctx.cards("tsk_2")] == [13]
+    ctx.forget_cards("tsk_none", [(7, 1)])                                    # нет документа — не ошибка
+    assert not conn.in_transaction
+
+
+def test_card_registry_survives_bot_restart(adapter, cfg, conn):
+    first = app.Bot(adapter, cfg, conn)
+    first.remember_card("tsk_9", "dispatcher", "draft", 21, chat_id=5)
+    first.conn.close()
+    second = app.Bot(FakeAdapter(), cfg)                                 # новая база-соединение на том же файле
+    try:
+        assert second.cards("tsk_9") == [{"chat_id": 5, "message_id": 21, "role": "dispatcher", "kind": "draft"}]
+        second.forget_cards("tsk_9", [{"chat_id": 5, "message_id": 21}])
+        assert second.cards("tsk_9") == []
+    finally:
+        second.conn.close()
+
+
+def test_forget_cards_matches_chat_and_message_id(bot):
+    """R79b: message_id у Telegram свой в каждом чате — убираем только пару (chat_id, message_id)."""
+    bot.remember_card("tsk_1", "executor", "offer", 5, chat_id=1)
+    bot.remember_card("tsk_1", "principal", "submitted", 5, chat_id=2)
+    bot.forget_cards("tsk_1", [(1, 5)])
+    assert bot.cards("tsk_1") == [{"chat_id": 2, "message_id": 5, "role": "principal", "kind": "submitted"}]
+    bot.forget_cards("tsk_1", [{"chat_id": 3, "message_id": 5}])            # чужой чат — ничего
+    assert len(bot.cards("tsk_1")) == 1
+    bot.forget_cards("tsk_1", [{"chat_id": 2, "message_id": 5, "role": "x"}])   # словарь карточки тоже годится
+    assert bot.cards("tsk_1") == []
+
+
+# --- T49: баннер, меню команд, getMe (R83) --------------------------------------------------------------------
+
+@pytest.fixture
+def seeded(tmp_path):
+    from tests.helpers import init_db
+    cfg, conn = init_db(tmp_path)
+    cfg = Config(**{**cfg.__dict__, "tg_token": "123456:SECRET-token-value"})
+    try:
+        yield cfg, conn
+    finally:
+        conn.close()
+
+
+def test_startup_banner_and_commands(seeded, adapter):
+    import io
+    cfg, conn = seeded
+    adapter.me = {"id": 5, "username": "hep_test_bot", "first_name": "HEP"}
+    out = io.StringIO()
+    app.Bot(adapter, cfg, conn).startup(out)
+    text = out.getvalue()
+    assert "@hep_test_bot" in text
+    assert str(cfg.db_path) in text
+    assert "disp" in text                                                 # диспетчеры
+    assert "mnd_demo" in text and "10000" in text                         # мандат и баланс
+    n = conn.execute("SELECT COUNT(*) FROM template_version WHERE status = 'verified'").fetchone()[0]
+    assert n > 0 and f"шаблонов:    {n}" in text
+    assert "Готов, жду сообщений" in text
+    assert "SECRET" not in text and "123456" not in text
+    assert "\x1b[" not in text                                            # StringIO — не терминал
+    assert [c for c, _ in adapter.commands] == ["tasks", "my", "wallet", "help"]
+    assert all(d and any("а" <= ch.lower() <= "я" for ch in d) for _, d in adapter.commands)
+
+
+def test_startup_banner_color_only_on_tty(seeded, adapter):
+    import io
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+    cfg, conn = seeded
+    out = Tty()
+    app.Bot(adapter, cfg, conn).startup(out)
+    assert "\x1b[" in out.getvalue() and "Готов, жду сообщений" in out.getvalue()
+
+
+def test_startup_survives_telegram_failures(seeded, adapter, caplog):
+    import io
+    cfg, conn = seeded
+
+    def boom(*a, **k):
+        raise TelegramError("Unauthorized: token 123456:SECRET-token-value", 401)
+    adapter.get_me = boom
+    adapter.set_commands = boom
+    out = io.StringIO()
+    with caplog.at_level(logging.WARNING, logger="hep.bot"):
+        app.Bot(adapter, cfg, conn).startup(out)
+    assert "Готов, жду сообщений" in out.getvalue()
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 2 and not any(r.exc_info for r in warnings)
+    assert "SECRET" not in caplog.text and "SECRET" not in out.getvalue()
+
+
+def test_startup_works_on_empty_database(cfg, conn, adapter):
+    import io
+    out = io.StringIO()
+    app.Bot(adapter, cfg, conn).startup(out)                              # нет init: ни мандата, ни шаблонов
+    assert "Готов, жду сообщений" in out.getvalue()
+
+
+# --- T49: сетевой сбой Telegram — одна строка WARNING (R83) --------------------------------------------------
+
+def test_network_error_in_answer_is_one_line_warning(bot, adapter, caplog, monkeypatch):
+    from hep.bot.telegram import TelegramNetworkError
+    monkeypatch.setattr(adapter, "answer_button",
+                        lambda *a, **k: (_ for _ in ()).throw(TelegramNetworkError("сетевая ошибка: URLError")))
+    app.callback("zz")(lambda ctx: None)
+    adapter.push_button(1, "zz:1")
+    with caplog.at_level(logging.WARNING, logger="hep.bot"):
+        bot.step(0)
+    recs = [r for r in caplog.records if r.name == "hep.bot"]
+    assert len(recs) == 1 and recs[0].levelno == logging.WARNING
+    assert "Traceback" not in caplog.text and not recs[0].exc_info
+    assert "\n" not in recs[0].getMessage()
+
+
+def test_other_errors_in_answer_keep_traceback(bot, adapter, caplog, monkeypatch):
+    monkeypatch.setattr(adapter, "answer_button",
+                        lambda *a, **k: (_ for _ in ()).throw(TelegramError("Bad Request: boom", 400)))
+    app.callback("zz")(lambda ctx: None)
+    adapter.push_button(1, "zz:1")
+    with caplog.at_level(logging.WARNING, logger="hep.bot"):
+        bot.step(0)
+    assert "Traceback" in caplog.text
+
+
+def test_run_forever_network_error_is_one_line_warning(monkeypatch, caplog):
+    from hep.bot.telegram import TelegramNetworkError
+    sleeps = []
+    monkeypatch.setattr(app.time, "sleep", lambda s: sleeps.append(s))
+    b = ScriptedBot([TelegramNetworkError("сетевая ошибка: URLError"), None, KeyboardInterrupt()])
+    with caplog.at_level(logging.WARNING, logger="hep.bot"):
+        b.run_forever()
+    recs = [r for r in caplog.records if r.name == "hep.bot"]
+    assert b.steps == 3 and len(sleeps) == 1
+    assert len(recs) == 1 and recs[0].levelno == logging.WARNING and "Traceback" not in caplog.text
+    assert "сетевая ошибка" in recs[0].getMessage()
+
+
+# --- T49: подпись слота (R79a) ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("prompt, expected", [
+    ("Вы на месте? Отправьте геопозицию кнопкой ниже.", "Вы на месте?"),
+    ("Сфотографируйте вход. Кадр целиком.", "Сфотографируйте вход."),
+    ("Всё работает! Проверьте.", "Всё работает!"),
+    ("Без знака в конце", "Без знака в конце"),
+    ("Укажите 1.5 метра до входа", "Укажите 1.5 метра до входа"),
+    ("Укажите 1.5 метра до входа. Потом фото.", "Укажите 1.5 метра до входа."),
+    ("Версия v2.0 готова? Да.", "Версия v2.0 готова?"),
+    ("...", "..."),
+    ("?? что", "?? что"),
+    ("Я. Отправьте геопозицию кнопкой ниже, пожалуйста.", "Я. Отправьте геопозицию кнопкой ниже, по…"),
+    ("Да. Отправьте геопозицию.", "Да."),
+    ("Ок!", "Ок!"),
+    ("  Многострочный\n  текст  без знака ", "Многострочный текст без знака"),
+    ("Опишите, что вы увидели на витрине магазина. Подробно.", "Опишите, что вы увидели на витрине магаз…"),
+    ("Очень длинная первая фраза без единого знака конца вообще", "Очень длинная первая фраза без единого з…"),
+])
+def test_slot_label(prompt, expected):
+    from hep.bot.slot_ui import slot_label
+    assert slot_label({"name": "n", "prompt": prompt}) == expected
+
+
+def test_slot_label_limit_is_40_chars_inclusive():
+    from hep.bot.slot_ui import slot_label
+    exact = "а" * 39 + "?"                                              # ровно 40 символов, с «?»
+    assert slot_label({"name": "n", "prompt": exact + " Дальше."}) == exact
+    over = "а" * 40 + "?"                                               # 41 — первая фраза не влезла
+    assert slot_label({"name": "n", "prompt": over}) == "а" * 40 + "…"
+
+
+@pytest.mark.parametrize("slot", [{"name": "photo_front", "prompt": ""}, {"name": "photo_front", "prompt": "  \n "},
+                                  {"name": "photo_front"}])
+def test_slot_label_empty_prompt_falls_back_to_name(slot):
+    from hep.bot.slot_ui import slot_label
+    assert slot_label(slot) == "photo_front"
+
+
+def test_python_m_hep_bot_calls_startup_before_run_forever(monkeypatch):
+    """R79b: `python -m hep.bot` печатает баннер так же, как `hep.cli bot`."""
+    from hep.bot import __main__ as entry
+    calls = []
+    monkeypatch.setattr(entry, "load_config", lambda: Config(tg_token="123:SECRET"))
+    monkeypatch.setattr(entry, "TelegramAdapter", lambda token: FakeAdapter())
+    monkeypatch.setattr(app.Bot, "__init__", lambda self, adapter, cfg, conn=None: None)
+    monkeypatch.setattr(app.Bot, "startup", lambda self, out=None: calls.append("startup"))
+    monkeypatch.setattr(app.Bot, "run_forever", lambda self: calls.append("run_forever"))
+    assert entry.main() == 0
+    assert calls == ["startup", "run_forever"]

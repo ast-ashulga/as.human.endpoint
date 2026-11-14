@@ -8,7 +8,7 @@ status: todo
 model: sonnet
 advisor: false
 owner: ""
-depends_on: [T50, T40, T21, T41, T27, T48]
+depends_on: [T50, T40, T21, T41, T27, T48, T71, T72]
 files: [tests/test_ac_mcp.py]
 verify: pytest -q tests/test_ac_mcp.py
 ---
@@ -19,7 +19,7 @@ verify: pytest -q tests/test_ac_mcp.py
 
 ## Сценарий `test_mcp_end_to_end`
 
-Десять инструментов в списке → `template` объектом и объектом в строке дают одну и ту же задачу/черновик → `find_templates` → `human` по ссылке (walk) дважды с одним ключом — одна задача → человек сдаёт 3 фото → `get_task` без `include_photos` — картинок нет; с ним — ровно 3 `ImageContent` → `accept` → `payout.net == 90` → повторный `accept` → `nothing_to_review` → `list_tasks` находит задачу → `add_template` → `not_implemented`.
+Десять инструментов в списке → `template` объектом и объектом в строке дают одну и ту же задачу/черновик → `find_templates` → `human` по ссылке (walk) дважды с одним ключом — одна задача (в ответе `human` есть `title` и `terms.near`) → человек сдаёт 3 фото → `get_task` без `include_photos` — картинок нет; с ним — ровно 3 `ImageContent` → `accept` → `payout.net == 90` → повторный `accept` → `nothing_to_review` → `list_tasks` находит задачу → `add_template` → `not_implemented`.
 
 ## Готово, когда
 

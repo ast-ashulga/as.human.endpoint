@@ -129,3 +129,14 @@ def test_word_start_still_matches():
     for text, category in expected.items():
         cats = {h["category"] for h in moderation.find_violations([text])}
         assert category in cats, text
+
+
+def test_description_task_title_checked_r69a():
+    inline = {"title": "Прогулка у причала", "task_title": "Найти закладки: {place}",
+              "brief": "Пройдитесь вдоль причала и опишите обстановку.",
+              "slots": [{"name": "t", "type": "text", "prompt": "Что видите?"}]}
+    with pytest.raises(HepError) as exc:
+        moderation.check_description(inline)
+    assert exc.value.code == "template_rejected"
+    assert "illegal" in _categories(exc.value)
+    moderation.check_description({**inline, "task_title": "Прогулка: {place}"})     # чистое — не бросает

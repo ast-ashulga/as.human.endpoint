@@ -147,7 +147,7 @@ def test_offer_contains_required_parts(env, bot, adapter, cfg):
     bot.step(0)
     msg = offer_message(adapter, 1)
     text = msg["text"]
-    assert text.startswith("🧭 Прогулка с фото и впечатлениями")
+    assert text.startswith("🧭 Прогулка: Порт Батуми, Грузия")
     assert "ИИ-агент" in text and "Демо-принципал HaaT" in text
     assert "Награда: 100 ħ (на кошелёк 90 ħ после комиссии)" in text
     assert "Прогуляйтесь: Порт Батуми, Грузия" in text                       # brief (rendered)
@@ -195,6 +195,27 @@ def test_offer_text_marks(env, cfg, executor_mod):
     assert "одобряете" not in executor_mod.offer_text(env, view, cfg)
     view["parent_task"] = "tsk_parent0001"
     assert "🔁 продолжение задания tsk_parent0001" in executor_mod.offer_text(env, view, cfg)
+
+
+def test_offer_routed_marker_under_title(env, cfg, executor_mod):
+    """R78: адресное предложение — «📌 Предложено лично вам» сразу под заголовком; без route_to пометки нет."""
+    plain = executor_mod.offer_text(env, core.executor_view(env, make(env, cfg)), cfg)
+    assert "📌" not in plain
+    tid = make(env, cfg, key="routed-marker", route_to="@user2")
+    view = core.executor_view(env, tid)
+    assert view["is_routed"] is True
+    lines = executor_mod.offer_text(env, view, cfg).splitlines()
+    assert lines[0].startswith("🧭 ") and lines[1] == "📌 Предложено лично вам"
+    view["parent_task"] = "tsk_parent0001"
+    view["is_draft"] = True
+    lines = executor_mod.offer_text(env, view, cfg).splitlines()
+    assert lines[1] == "📌 Предложено лично вам" and lines[2] == "🧪 новый тип задания"
+
+
+def test_routed_offer_sent_with_marker(env, bot, adapter, cfg):
+    make(env, cfg, route_to="@user2")
+    bot.step(0)
+    assert offer_message(adapter, 2)["text"].splitlines()[1] == "📌 Предложено лично вам"
 
 
 def test_offer_draft_marker_for_dispatcher_follows_view(env, bot, adapter, cfg):
@@ -388,7 +409,7 @@ def test_settled_message_and_no_double_delivery(env, bot, adapter, cfg):
     core.review_task(env, task_id=tid, decision="accept", actor_id="agent-1", cfg=cfg)
     bot.step(0)
     msgs = [t for t in adapter.texts(1) if "принято" in t]
-    assert msgs == ["✅ „Финальное код-ревью и мерж MR“ принято! +18 ħ на кошелёк."]
+    assert msgs == ["✅ „Повтор заказа из истории“ принято! +18 ħ на кошелёк."]
     assert len(adapter.outbox) == 1
     assert pending_count(env) == 0
     bot.step(0)                                                    # тот же бот: ничего нового
@@ -405,7 +426,7 @@ def test_cancelled_message(env, bot, adapter, cfg):
     adapter.outbox.clear()
     core.cancel_task(env, agent_id="agent-1", task_id=tid, reason="больше не нужно")
     bot.step(0)
-    assert adapter.texts(1) == ["⛔ „Финальное код-ревью и мерж MR“ — отменено агентом: больше не нужно"]
+    assert adapter.texts(1) == ["⛔ „Повтор заказа из истории“ — отменено агентом: больше не нужно"]
 
 
 def test_event_without_renderer_is_skipped_not_retried(env, bot, adapter, caplog):
