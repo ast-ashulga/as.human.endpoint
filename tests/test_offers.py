@@ -252,6 +252,11 @@ def test_stale_offer_after_cancel(env, bot, adapter, cfg):
     bot.step(0)
     msg = offer_message(adapter, 1)
     core.cancel_task(env, agent_id="agent-1", task_id=tid, reason="не нужно")
+    bot.step(0)                                                    # предложение было доставлено: отмена придёт (R40)
+    cancel_text = adapter.last(1)["text"]
+    assert cancel_text.startswith("⛔") and "отмен" in cancel_text
+    assert env.execute("SELECT COUNT(*) FROM event_delivery d JOIN events e ON e.id = d.event_id "
+                       "WHERE e.kind = 'task.cancelled' AND d.recipient = 'tg1'").fetchone()[0] == 1
     push_press(bot, adapter, 1, f"take:{tid}", message_id=msg["message_id"])
     assert adapter.last(1)["text"] == "Задание уже недоступно"
     assert (1, msg["message_id"]) in adapter.cleared
