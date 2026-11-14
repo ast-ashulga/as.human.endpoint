@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ████████░░░░░░░░░░░░ 20/51 (39%)
+**Всего:** ████████░░░░░░░░░░░░ 21/51 (41%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,7 +12,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) | `█████░░░░░░░░░░░░░░░ 5/21 (24%)` |
+| Волна 2 — углубление (этапы 2–5) | `██████░░░░░░░░░░░░░░ 6/21 (29%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
@@ -29,13 +29,12 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | 🟨 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13 | haiku-impl |
 
-## 🟪 На ревью (3)
+## 🟪 На ревью (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
 | 🟪 | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
 | 🟪 | T26 | [Представления — задача для агента, список, задание для исполнителя, фото](tasks/T26-views.md) | sonnet | T13, T20 | sonnet-impl |
-| 🟪 | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
 
@@ -83,7 +82,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | haiku-impl |
 | ✅ | T32 | [Каталог шаблонов — find_templates, get_template, статистика](tasks/T32-catalog.md) | sonnet | T13 | sonnet-impl |
 | ⬜ | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | — |
-| 🟪 | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
+| ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | 🟨 | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | 🟨 | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13 | haiku-impl |
 | ⬜ | T43 | [Бот — команды исполнителя /tasks /my /wallet /abort с причиной](tasks/T43-executor-commands.md) | sonnet | T12, T23, T26 | — |
@@ -334,7 +333,7 @@ flowchart LR
   style T31 fill:#c8f7c5
   style T32 fill:#c8f7c5
   style T33 fill:#eeeeee
-  style T40 fill:#e6d4ff
+  style T40 fill:#c8f7c5
   style T41 fill:#fff3b0
   style T42 fill:#fff3b0
   style T43 fill:#eeeeee

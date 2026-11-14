@@ -33,3 +33,4 @@
 - 2026-11-14  T40 impl done 557c3c8 (661 passed) → ревью. Выдана T42 haiku-impl.
 - 2026-11-14  T24 impl done a28ba52 (703 passed, advisor да) → ревью opus. Для T22: auto_settle принимает accepted с ever_submitted (переводит в submitted и закрывает); resolve/auto_settle/dispute_deadline без cfg — комиссия из окружения. Выдана T30 sonnet-impl.
 - 2026-11-14  T26 ревью (sonnet): Approved; fix round 1 по R45 (проверка владельца до apply_due). Отложено T26: _strip_paths только верхний уровень, history.note не нормализуется, apply_due по всем открытым задачам в list_tasks.
+- 2026-11-14  T40 ревью (sonnet): Approved; слит, done. Отложено T40: sk: на исходном вопросе сбрасывает собранные фото (необязательный слот, min>0); OSError при записи файла не ловится; все файлы .jpg.
