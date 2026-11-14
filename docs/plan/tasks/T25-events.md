@@ -4,10 +4,10 @@ title: События — получатели для всех видов
 wave: 2
 stage: 2
 lane: core
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T13]
 files: [hep/core/events.py, tests/test_events.py]
 verify: pytest -q tests/test_events.py

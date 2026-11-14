@@ -4,10 +4,10 @@ title: Каталог шаблонов — find_templates, get_template, ста�
 wave: 2
 stage: 4
 lane: templates
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T13]
 files: [hep/templates.py, tests/test_catalog.py]
 verify: pytest -q tests/test_catalog.py

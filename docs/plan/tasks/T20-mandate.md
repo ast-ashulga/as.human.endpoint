@@ -4,7 +4,7 @@ title: Мандат — полный порядок проверок, ledger, ge
 wave: 2
 stage: 2
 lane: core
-status: in_progress
+status: review
 model: sonnet
 advisor: false
 owner: sonnet-impl
