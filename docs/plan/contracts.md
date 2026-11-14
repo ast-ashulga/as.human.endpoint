@@ -605,9 +605,9 @@ def principal_recipient(conn, mandate: dict) -> str | None   # principal.telegra
 | `task.submitted` | `{}` | принципал, если `principal_recipient` не `None` |
 | `task.redo` | `{comment, by}` | исполнитель задачи |
 | `task.settled` | `{net, fee, decided_by}` | исполнитель задачи |
-| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому доставлен `task.offered` этой задачи (R35) |
+| `task.cancelled` | `{reason}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
 | `task.timeout` | `{outcome}` (`returned`/`closed`/`requeued`) | исполнитель, у которого вышел срок |
-| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому доставлен `task.offered` этой задачи (R35) |
+| `task.expired` | `{}` | исполнитель, если был; задачу никто не взял — все, кому `task.offered` этой задачи уже доставлен (`delivered_at` задан; R35, R40) |
 | `task.disputed` | `{reason, by}` | исполнитель и диспетчеры |
 | `task.refunded` | `{}` | исполнитель и диспетчеры |
 | `task.rejected`, `task.aborted` | `{reason}` | никому (видно через `get_task`) |
