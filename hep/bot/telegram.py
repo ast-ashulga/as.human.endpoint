@@ -251,6 +251,22 @@ class TelegramAdapter:
             if "message is not modified" not in e.description:
                 raise
 
+    def edit_text(self, chat_id: int, message_id: int, text: str, buttons: list[list[Button]] | None = None) -> None:
+        """editMessageText; buttons=None (или пусто) убирает кнопки. «message is not modified» — не ошибка."""
+        markup = _inline_keyboard(buttons) if buttons else {"inline_keyboard": []}
+        try:
+            self._call("editMessageText", chat_id=chat_id, message_id=message_id, text=text, reply_markup=markup)
+        except TelegramError as e:
+            if "message is not modified" not in e.description:
+                raise
+
+    def set_commands(self, commands: list[tuple[str, str]]) -> None:
+        """setMyCommands: меню «/» — пары (команда без «/», описание)."""
+        self._call("setMyCommands", commands=[{"command": c, "description": d} for c, d in commands])
+
+    def get_me(self) -> dict:
+        return self._call("getMe")
+
     def answer_button(self, callback_id: str, text: str | None = None) -> None:
         params: dict = {"callback_query_id": callback_id}
         if text:
