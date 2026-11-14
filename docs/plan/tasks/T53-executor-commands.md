@@ -4,10 +4,10 @@ title: После прогона — команды исполнителя: /tas
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T36, T49]
 files: [hep/bot/executor.py, tests/test_executor_commands.py, tests/test_offers.py]
 verify: pytest -q tests/test_executor_commands.py tests/test_offers.py

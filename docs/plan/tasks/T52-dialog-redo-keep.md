@@ -4,10 +4,10 @@ title: После прогона — диалог: доработка без п�
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: opus-impl
 depends_on: [T36, T49, T41]
 files: [hep/bot/dialog.py, hep/bot/slot_ui/photo.py, hep/bot/slot_ui/checklist.py, hep/bot/slot_ui/location.py, hep/bot/slot_ui/text.py, hep/bot/slot_ui/choice.py, hep/bot/slot_ui/url.py, tests/test_dialog.py, tests/test_slot_photo.py, tests/test_slot_checklist.py, tests/test_slot_location.py, tests/test_bot_waits.py]
 verify: pytest -q

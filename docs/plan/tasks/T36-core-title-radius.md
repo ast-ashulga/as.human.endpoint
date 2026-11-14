@@ -4,7 +4,7 @@ title: После прогона — ядро: название задачи, р
 wave: 2
 stage: 4
 lane: core
-status: in_progress
+status: done
 model: opus
 advisor: true
 owner: opus-impl

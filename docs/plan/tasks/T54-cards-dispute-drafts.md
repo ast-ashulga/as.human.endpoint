@@ -4,10 +4,10 @@ title: После прогона — карточки принципала и д
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: opus
 advisor: true
-owner: ""
+owner: opus-impl
 depends_on: [T36, T37, T49]
 files: [hep/bot/notify.py, hep/bot/principal.py, hep/bot/dispatcher.py, tests/test_notify.py, tests/test_principal_bot.py, tests/test_dispatcher_bot.py]
 verify: pytest -q

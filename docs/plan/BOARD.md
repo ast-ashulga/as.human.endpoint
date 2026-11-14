@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ██████████████░░░░░░ 43/63 (68%)
+**Всего:** ██████████████░░░░░░ 44/63 (70%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -12,7 +12,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | --- | --- |
 | Волна 0 — каркас и контракты | `████████████████████ 1/1 (100%)` |
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
-| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `█████████████████░░░ 28/33 (85%)` |
+| Волна 2 — углубление (этапы 2–5) и исправления после прогона | `██████████████████░░ 29/33 (88%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
@@ -20,11 +20,13 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 —
 
-## 🟨 В работе (1)
+## 🟨 В работе (3)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50, T34, T37 | opus-impl |
+| 🟨 | T52 | [После прогона — диалог: доработка без повторных ответов, счётчик фото, чек-лист, сводка](tasks/T52-dialog-redo-keep.md) | opus + advisor | T36, T49, T41 | opus-impl |
+| 🟨 | T53 | [После прогона — команды исполнителя: /tasks, /my, /wallet, адресное предложение](tasks/T53-executor-commands.md) | sonnet | T36, T49 | sonnet-impl |
+| 🟨 | T54 | [После прогона — карточки принципала и диспетчера: правка устаревших, спор, черновик, доработка одним сообщением](tasks/T54-cards-dispute-drafts.md) | opus + advisor | T36, T37, T49 | opus-impl |
 
 ## 🟪 На ревью (0)
 
@@ -80,7 +82,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | ✅ | T34 | [Стоп-лист — граница слова в начале каждого правила](tasks/T34-stoplist-bounds.md) | haiku | T31 | haiku-impl |
 | ✅ | T35 | [Блокировка черновика отклоняет его задачи в pending](tasks/T35-block-rejects-pending.md) | sonnet | T33, T45, T48 | sonnet-impl |
-| 🟨 | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50, T34, T37 | opus-impl |
+| ✅ | T36 | [После прогона — ядро: название задачи, радиус агента, виды для бота](tasks/T36-core-title-radius.md) | opus + advisor | T27, T35, T50, T34, T37 | opus-impl |
 | ✅ | T37 | [После прогона — ядро: адресный отказ закрывает задачу, получатели событий, review_by](tasks/T37-core-lifecycle-events.md) | sonnet + advisor | T27, T35 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
@@ -94,9 +96,9 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T49 | [После прогона — бот: правка сообщений, меню команд, баннер, реестр карточек](tasks/T49-bot-infra.md) | sonnet | T48, T35 | sonnet-impl |
 | ✅ | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
 | ✅ | T51 | [Консоль — seed-walks, просмотр, review, cancel, wallet, mandate, audit](tasks/T51-cli-full.md) | haiku | T07, T20, T26, T32 | haiku-impl |
-| ⬜ | T52 | [После прогона — диалог: доработка без повторных ответов, счётчик фото, чек-лист, сводка](tasks/T52-dialog-redo-keep.md) | opus + advisor | T36, T49, T41 | — |
-| ⬜ | T53 | [После прогона — команды исполнителя: /tasks, /my, /wallet, адресное предложение](tasks/T53-executor-commands.md) | sonnet | T36, T49 | — |
-| ⬜ | T54 | [После прогона — карточки принципала и диспетчера: правка устаревших, спор, черновик, доработка одним сообщением](tasks/T54-cards-dispute-drafts.md) | opus + advisor | T36, T37, T49 | — |
+| 🟨 | T52 | [После прогона — диалог: доработка без повторных ответов, счётчик фото, чек-лист, сводка](tasks/T52-dialog-redo-keep.md) | opus + advisor | T36, T49, T41 | opus-impl |
+| 🟨 | T53 | [После прогона — команды исполнителя: /tasks, /my, /wallet, адресное предложение](tasks/T53-executor-commands.md) | sonnet | T36, T49 | sonnet-impl |
+| 🟨 | T54 | [После прогона — карточки принципала и диспетчера: правка устаревших, спор, черновик, доработка одним сообщением](tasks/T54-cards-dispute-drafts.md) | opus + advisor | T36, T37, T49 | opus-impl |
 | ⬜ | T71 | [После прогона — документы: решения R68–R85, тексты бота, contracts](tasks/T71-docs-smoke-fixes.md) | sonnet | T29, T36, T37, T49, T52, T53, T54 | — |
 
 ### Волна 3 — приёмочные тесты и живой прогон (этапы 2–6)
@@ -424,7 +426,7 @@ flowchart LR
   style T33 fill:#c8f7c5
   style T34 fill:#c8f7c5
   style T35 fill:#c8f7c5
-  style T36 fill:#fff3b0
+  style T36 fill:#c8f7c5
   style T37 fill:#c8f7c5
   style T40 fill:#c8f7c5
   style T41 fill:#c8f7c5
@@ -438,9 +440,9 @@ flowchart LR
   style T49 fill:#c8f7c5
   style T50 fill:#c8f7c5
   style T51 fill:#c8f7c5
-  style T52 fill:#eeeeee
-  style T53 fill:#eeeeee
-  style T54 fill:#eeeeee
+  style T52 fill:#fff3b0
+  style T53 fill:#fff3b0
+  style T54 fill:#fff3b0
   style T60 fill:#eeeeee
   style T61 fill:#eeeeee
   style T62 fill:#eeeeee
