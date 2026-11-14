@@ -28,6 +28,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from importlib import import_module
 
 from hep import clock, core, haatpay, store
@@ -281,6 +282,15 @@ def _take_await(ctx: Ctx) -> dict | None:
 
 # --- бот ---------------------------------------------------------------------------------------------
 
+def _templates_word(n: int) -> str:
+    """«шаблон / шаблона / шаблонов» по числу."""
+    if n % 10 == 1 and n % 100 != 11:
+        return "шаблон"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "шаблона"
+    return "шаблонов"
+
+
 class Bot:
     def __init__(self, adapter, cfg, conn=None):
         self.adapter = adapter
@@ -346,34 +356,38 @@ class Bot:
         print(self.banner(me, color=bool(getattr(out, "isatty", lambda: False)())), file=out, flush=True)
 
     def banner(self, me: dict | None, color: bool = False) -> str:
-        """Многострочный текст баннера: имя бота, база, диспетчеры, мандат, число шаблонов, «Готов, жду сообщений»."""
+        """Компактный баннер в духе Claude Code: слева значок-человечек (3 строки), справа — бот, мандат с балансом,
+        шаблоны и диспетчеры, база; ниже «Готов, жду сообщений». Цвет — только при `color`."""
         def paint(text: str, code: str) -> str:
             return f"\x1b[{code}m{text}\x1b[0m" if color else text
 
         username = (me or {}).get("username")
-        bot_name = f"@{username}" if username else (((me or {}).get("first_name")) or "имя неизвестно (getMe не удался)")
-        dispatchers = ", ".join(self.cfg.dispatchers) or "не заданы"
+        bot_name = f"@{username}" if username else (((me or {}).get("first_name")) or "бот не опознан (getMe не удался)")
+        names = self.cfg.dispatchers
+        dispatchers = (f"диспетчер {names[0]}" if len(names) == 1 else
+                       f"диспетчеры {', '.join(names)}" if names else "диспетчеры не заданы")
         try:
             mandate = store.doc_get(self.conn, "mandate", self.cfg.mandate)
             if mandate is None:
-                mandate_line = f"{self.cfg.mandate} (не найден; выполните `python -m hep.cli init`)"
+                mandate_part = f"мандат {self.cfg.mandate} не найден (выполните `python -m hep.cli init`)"
             else:
                 balance = haatpay.balance(self.conn, mandate.get("account"))
-                mandate_line = f"{mandate['id']} ({mandate.get('status')}), баланс {balance} ħ"
+                status = "" if mandate.get("status") == "active" else f" ({mandate.get('status')})"
+                mandate_part = f"{mandate['id']}{status} · {balance} ħ"
             count = self.conn.execute("SELECT COUNT(*) FROM template_version WHERE status = 'verified'").fetchone()[0]
         except Exception as e:
             log.warning("баннер: не удалось прочитать базу: %s", e)
-            mandate_line, count = "не удалось прочитать", 0
-        lines = [
-            paint("HEP 0.0 — бот Telegram", "1"),
-            f"  бот:         {bot_name}",
-            f"  база:        {self.cfg.db_path}",
-            f"  диспетчеры:  {dispatchers}",
-            f"  мандат:      {mandate_line}",
-            f"  шаблонов:    {count}",
-            paint("Готов, жду сообщений", "32"),
-        ]
-        return "\n".join(lines)
+            mandate_part, count = "база не читается", 0
+        db = str(self.cfg.db_path)
+        home = str(Path.home())
+        if db.startswith(home + "/"):
+            db = "~" + db[len(home):]
+        logo = ["  ▀▀  ", "▀████▀", " ▄▀▀▄ "]                    # человек: голова, плечи, ноги
+        text = [paint("HEP 0.0", "1") + " Human Endpoint · " + bot_name,
+                paint(f"{mandate_part} · {count} {_templates_word(count)} · {dispatchers}", "2"),
+                paint(db, "2")]
+        lines = [" " + paint(mark, "38;5;214") + "  " + line for mark, line in zip(logo, text)]
+        return "\n".join(lines + ["", paint("Готов, жду сообщений", "32")])
 
     # --- один шаг ---
     def step(self, poll_timeout: int = 25) -> None:

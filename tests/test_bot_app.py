@@ -549,7 +549,9 @@ def test_startup_banner_and_commands(seeded, adapter):
     assert "disp" in text                                                 # диспетчеры
     assert "mnd_demo" in text and "10000" in text                         # мандат и баланс
     n = conn.execute("SELECT COUNT(*) FROM template_version WHERE status = 'verified'").fetchone()[0]
-    assert n > 0 and f"шаблонов:    {n}" in text
+    assert n > 0 and f"· {n} {app._templates_word(n)} ·" in text
+    assert [app._templates_word(k) for k in (1, 3, 5, 11, 21, 22, 112)] == \
+        ["шаблон", "шаблона", "шаблонов", "шаблонов", "шаблон", "шаблона", "шаблонов"]
     assert "Готов, жду сообщений" in text
     assert "SECRET" not in text and "123456" not in text
     assert "\x1b[" not in text                                            # StringIO — не терминал
