@@ -693,3 +693,220 @@ def test_dialog_of_submitted_task_gives_way_to_new_accepted_task(bot, adapter, e
     say(bot, adapter, "привет")
     assert dlg(env)["task_id"] == tid2 and dlg(env)["index"] == 0
     assert "Ваше решение по MR?" in last(adapter)
+
+
+# --- T52: доработка с прежними ответами (R75), шапка (R80), подписи (R79) ---------------------------------------
+
+from hep import core  # noqa: E402
+from tests import helpers  # noqa: E402
+
+WALK = "hep.demo/walk@0.0.1"
+NEAR = (41.650576, 41.6450)                    # ≈ 64 м от порта Батуми (радиус example_input — 1500 м)
+IMPRESSIONS = ("Ветер с моря, кричат чайки, на причале грузят контейнеры, по променаду гуляют люди с собаками, "
+               "пахнет солью и кофе.")
+COMMENT = "Добавьте фото причала."
+
+
+def push_photo(bot, adapter, fid, content, chat=CHAT):
+    adapter.push_photo(chat, fid, content, username="disp")
+    bot.step(0)
+
+
+def push_location(bot, adapter, lat, lon, chat=CHAT):
+    adapter.push_location(chat, lat, lon, username="disp")
+    bot.step(0)
+
+
+def messages_with(adapter, needle, chat=CHAT):
+    return [m for m in adapter.outbox if m["chat_id"] == chat and needle in (m["text"] or "")]
+
+
+def keep_data(tid, idx):
+    return f"kp:{tid}:{idx}"
+
+
+def labels(message):
+    return [lbl for row in message["buttons"] or [] for lbl, _ in row]
+
+
+def datas(message):
+    return [d for row in message["buttons"] or [] for _, d in row]
+
+
+def walk_submitted(dialog, bot, adapter, env, cfg):
+    """Прогулка сдана через диалог (геопозиция, 3 фото, впечатления) и возвращена агентом на доработку."""
+    tid = helpers.make_task(env, template_ref=WALK, state="accepted", executor_id=EX, cfg=cfg)["id"]
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    push_location(bot, adapter, *NEAR)
+    for n in (1, 2, 3):
+        push_photo(bot, adapter, f"old{n}", b"old-photo-%d" % n)
+    press(bot, adapter, f"ph:{tid}:1:done")
+    say(bot, adapter, IMPRESSIONS)
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["state"] == "submitted"
+    core.review_task(env, task_id=tid, decision="redo", comment=COMMENT, actor_id="test-agent", cfg=cfg)
+    assert core.executor_view(env, tid).get("previous_result")
+    return tid
+
+
+def test_redo_walk_keep_location_and_text_add_one_photo(dialog, bot, adapter, env, cfg):
+    """№9: доработка прогулки — геопозиция и текст «как было», к трём прежним фото одно новое, сдача."""
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    prev = task_row(env, tid)["result"]
+    adapter.outbox.clear()
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, COMMENT)
+
+    keep_loc = [m for m in adapter.outbox if keep_data(tid, 0) in datas(m)]
+    assert len(keep_loc) == 1 and "Было: 📍" in keep_loc[0]["text"]
+    assert "↩️ Оставить как было" in labels(keep_loc[0])
+    press(bot, adapter, keep_data(tid, 0), message_id=keep_loc[0]["message_id"])
+    assert any(m["kind"] == "remove_keyboard" for m in adapter.outbox)         # клавиатура геопозиции убрана
+    assert dlg(env)["answers"]["checkin"] == prev["checkin"] and dlg(env)["index"] == 1
+
+    counter = adapter.last(CHAT)                                                   # слот фото: прежние засчитаны
+    assert "Было: 3 фото" in counter["text"] and "Фото 3/10" in counter["text"]
+    assert labels(counter) == ["✅ Готово", "🗑 Переснять"]
+    n_out = len(adapter.outbox)
+    push_photo(bot, adapter, "new1", b"new-photo-1")
+    assert len(adapter.outbox) == n_out                                            # счётчик правится, не множится
+    assert "Фото 4/10" in adapter.outbox[-1]["text"]
+    press(bot, adapter, f"ph:{tid}:1:done", message_id=counter["message_id"])
+
+    text_q = adapter.last(CHAT)
+    assert "Напишите впечатления" in text_q["text"] and "Было: " + IMPRESSIONS[:20] in text_q["text"]
+    assert keep_data(tid, 2) in datas(text_q)
+    press(bot, adapter, keep_data(tid, 2), message_id=text_q["message_id"])
+    assert dlg(env)["phase"] == "summary"
+    press(bot, adapter, f"sub:{tid}")
+
+    row = task_row(env, tid)
+    assert row["state"] == "submitted"
+    assert row["result"]["checkin"] == prev["checkin"] and row["result"]["impressions"] == IMPRESSIONS
+    shas = [p["sha256"] for p in row["result"]["photos"]]
+    assert shas[:3] == [p["sha256"] for p in prev["photos"]] and len(shas) == 4
+
+
+def test_redo_survives_bot_restart(dialog, bot, adapter, env, cfg):
+    """Перезапуск посреди доработки: прежние ответы, «Было» и счётчик фото — из базы."""
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, COMMENT)
+    old_keep = [m for m in adapter.outbox if keep_data(tid, 0) in datas(m)][-1]
+    assert "prev" in dlg(env) and dlg(env)["prev"]["impressions"] == IMPRESSIONS
+
+    bot2 = app.Bot(adapter, cfg, store.connect(cfg.db_path))                      # новый процесс, та же база
+    press(bot2, adapter, keep_data(tid, 0), message_id=old_keep["message_id"])     # кнопка до перезапуска работает
+    assert dlg(env)["index"] == 1
+    counter_id = dlg(env)["scratch"]["photos"]["counter"]
+
+    bot3 = app.Bot(adapter, cfg, store.connect(cfg.db_path))
+    n_out = len(adapter.outbox)
+    push_photo(bot3, adapter, "new1", b"new-photo-1")
+    assert len(adapter.outbox) == n_out
+    assert "Фото 4/10" in adapter.history(CHAT, counter_id)[-1]
+    press(bot3, adapter, keep_data(tid, 0), message_id=old_keep["message_id"])     # старый индекс — неактуально
+    assert last(adapter) == "Это уже неактуально" and dlg(env)["index"] == 1
+    assert len(dlg(env)["scratch"]["photos"]["photos"]) == 4
+
+    adapter.outbox.clear()
+    bot3_resume = ctx_for(env, adapter, cfg)
+    dialog.resume(bot3_resume)                                                     # «Продолжить»: счётчик заново
+    counter = adapter.last(CHAT)
+    assert "Было: 3 фото" in counter["text"] and "Фото 4/10" in counter["text"]
+    assert dlg(env)["scratch"]["photos"]["counter"] == counter["message_id"]
+
+
+def test_redo_resume_without_dialog_doc_still_offers_previous(dialog, bot, adapter, env, cfg):
+    """Диалог доработки потерян (или не стартовал): «Продолжить» начинает его — прежние ответы всё равно предлагаются."""
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    with store.tx(env):
+        store.doc_put(env, "dialog", EX, {"await": None})
+    adapter.outbox.clear()
+    dialog.resume(ctx_for(env, adapter, cfg))
+    assert dlg(env)["task_id"] == tid and dlg(env)["prev"]["impressions"] == IMPRESSIONS
+    assert any(keep_data(tid, 0) in datas(m) for m in adapter.outbox)
+
+
+def test_redo_old_dialog_doc_without_prev_gets_it_from_view(dialog, bot, adapter, env, cfg):
+    """Документ диалога, начатого до T52 (без `prev`), дополняется из вида задачи."""
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    with store.tx(env):
+        store.doc_put(env, "dialog", EX, {"task_id": tid, "phase": "slots", "index": 0, "answers": {},
+                                          "scratch": {}, "await": None})
+    press(bot, adapter, keep_data(tid, 0))
+    assert dlg(env)["index"] == 1 and dlg(env)["answers"]["checkin"] == task_row(env, tid)["result"]["checkin"]
+
+
+def test_keep_button_stale_cases(dialog, bot, adapter, env, cfg, started, tid):
+    """Без прежнего результата «Оставить как было» не бывает: такая кнопка — «неактуально», ничего не меняется."""
+    assert not any(d.startswith("kp:") for m in adapter.outbox for d in datas(m))
+    before = dlg(env)
+    press(bot, adapter, keep_data(tid, 0))
+    assert last(adapter) == "Это уже неактуально" and dlg(env) == before
+    press(bot, adapter, f"kp:{tid}:x")
+    assert last(adapter) == "Это уже неактуально" and dlg(env) == before
+
+
+def merge_redo(dialog, bot, adapter, env, cfg):
+    patch_template(env, lambda c: c.update(redo_limit=1))         # у review_merge доработок нет (0)
+    tid = make_task(env, cfg)
+    dialog.start(ctx_for(env, adapter, cfg), tid)
+    press(bot, adapter, f"ch:{tid}:0:0")
+    say(bot, adapter, URL_OK)
+    press(bot, adapter, f"sub:{tid}")
+    core.review_task(env, task_id=tid, decision="redo", comment="Ссылка не та", actor_id="agent-1", cfg=cfg)
+    adapter.outbox.clear()
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, "Ссылка не та")
+    return tid
+
+
+def test_redo_choice_keep_and_conditional_slot(dialog, bot, adapter, env, cfg):
+    tid = merge_redo(dialog, bot, adapter, env, cfg)
+    q = adapter.last(CHAT)
+    assert "Ваше решение по MR?" in q["text"] and "Было: ✅ Смержил" in q["text"]
+    assert datas(q)[-1] == keep_data(tid, 0) and datas(q)[0] == f"ch:{tid}:0:0"
+    press(bot, adapter, keep_data(tid, 0), message_id=q["message_id"])
+    q = adapter.last(CHAT)                                                         # условный merge_url — от ответа
+    assert "Пришлите ссылку" in q["text"] and f"Было: {URL_OK}" in q["text"]
+    new_url = "https://git.example/shop/commit/abc"
+    say(bot, adapter, new_url)                                                     # новый ответ заменяет прежний
+    press(bot, adapter, f"sub:{tid}")
+    assert task_row(env, tid)["result"] == {"decision": "merged", "merge_url": new_url}
+
+
+def test_redo_new_answer_opens_other_conditional_slot_without_previous(dialog, bot, adapter, env, cfg):
+    tid = merge_redo(dialog, bot, adapter, env, cfg)
+    press(bot, adapter, f"ch:{tid}:0:1")                                           # «Нужны правки»
+    q = adapter.last(CHAT)
+    assert "Что поправить?" in q["text"] and "Было:" not in q["text"]
+    assert not any(d.startswith("kp:") for d in datas(q))
+
+
+def test_redo_restart_from_summary_offers_previous_again(dialog, bot, adapter, env, cfg):
+    tid = merge_redo(dialog, bot, adapter, env, cfg)
+    press(bot, adapter, keep_data(tid, 0))
+    press(bot, adapter, keep_data(tid, 1))
+    assert dlg(env)["phase"] == "summary"
+    press(bot, adapter, f"rst:{tid}")
+    assert "Было: ✅ Смержил" in last(adapter) and dlg(env)["prev"]["merge_url"] == URL_OK
+
+
+def test_redo_header_r80(dialog, adapter, env, cfg, tid):
+    """R80: «✏️ Заказчик просит доработать: <комментарий>» без лишней точки и сразу «⏰ Сдать до …»; срок один раз."""
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, "Добавьте ссылку на CI.")
+    first = adapter.texts(CHAT)[0]
+    lines = first.split("\n")
+    assert lines[0] == "✏️ Заказчик просит доработать: Добавьте ссылку на CI."
+    assert lines[1].startswith("⏰ Сдать до ") and ".." not in first
+    assert first.count("Сдать до") == 1
+    assert "📋 Повтор заказа из истории" in first
+
+
+def test_summary_label_is_first_sentence_r79(dialog, bot, adapter, env, cfg):
+    tid = walk_submitted(dialog, bot, adapter, env, cfg)
+    dialog.start_redo(ctx_for(env, adapter, cfg), tid, COMMENT)
+    for idx in (0, 1):
+        press(bot, adapter, keep_data(tid, idx) if idx != 1 else f"ph:{tid}:1:done")
+    press(bot, adapter, keep_data(tid, 2))
+    summary = last(adapter)
+    assert "• Вы на месте?: 📍" in summary and "Отправьте геопозицию" not in summary
+    assert "• Сделайте от 3 до 10 фото места.: 3 фото" in summary

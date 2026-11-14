@@ -13,6 +13,7 @@ TYPE = "location"
 LIVE_HINT = "Нужна живая трансляция: 📎 → Геопозиция → „Транслировать геопозицию“"
 HINT = "Сейчас нужна геопозиция: нажмите кнопку „📍 Отправить геопозицию“"
 SKIP_HINT = "Или пропустите этот шаг:"
+TEXT_KEPT = "📍 Оставлено как было"
 
 
 def _dist(m) -> str:
@@ -24,8 +25,18 @@ def ask(ctx, task: dict, slot: dict, idx: int, state: dict) -> None:
     if slot.get("live"):
         text += "\n\n" + LIVE_HINT
     ctx.adapter.request_location(ctx.ev.chat_id, text)
-    if slot.get("optional"):                     # у reply-клавиатуры нет inline-кнопок: пропуск — отдельным сообщением
+    # у reply-клавиатуры нет inline-кнопок: «Оставить как было» (R75) и пропуск — одним отдельным сообщением
+    previous = task.get("previous")
+    if previous:
+        rows = [list(previous["keep"])] + ([slot_ui.skip_row(task, idx)] if slot.get("optional") else [])
+        ctx.reply(previous["text"], rows)
+    elif slot.get("optional"):
         ctx.reply(SKIP_HINT, [slot_ui.skip_row(task, idx)])
+
+
+def on_keep(ctx, slot: dict, value) -> None:
+    """Прежняя геопозиция оставлена (R75): убрать кнопку «📍 Отправить геопозицию»."""
+    ctx.adapter.remove_keyboard(ctx.ev.chat_id, TEXT_KEPT)
 
 
 def handle(ctx, task: dict, slot: dict, idx: int, state: dict, ev) -> tuple[str, object]:

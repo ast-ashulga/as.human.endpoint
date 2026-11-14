@@ -146,9 +146,14 @@ def test_text_instead_of_button_hint(adapter, task, slot, steps):
     assert state.get("answers", []) == []
 
 
-def test_summary_icons(slot):
+def test_summary_counts_and_failed_items(slot):
+    """R79: «4/4 ✅» или «3/4 ✅ · ❌ <пункт>» (было «✅ ❌ ✅» — при ❌ не видно, какой пункт)."""
     value = [{"item": "a", "ok": True}, {"item": "b", "ok": False}, {"item": "c", "ok": True}]
-    assert ck.summary(slot, value) == "✅ ❌ ✅"
+    assert ck.summary(slot, value) == "2/3 ✅ · ❌ b"
+    assert ck.summary(slot, [{"item": "a", "ok": True}] * 4) == "4/4 ✅"
+    two = [{"item": "a", "ok": False}, {"item": "b  \n длинный", "ok": False}, {"item": "c", "ok": True}]
+    assert ck.summary(slot, two) == "1/3 ✅ · ❌ a · ❌ b длинный"
+    assert ck.summary(slot, [{"item": "x" * 80, "ok": False}]) == "0/1 ✅ · ❌ " + "x" * 40 + "…"
 
 
 def test_empty_items_complete_with_text(adapter, content, slot):
@@ -171,6 +176,46 @@ def test_empty_items_not_closed_by_non_text(adapter, slot, ev):
 
 def test_summary_of_empty_list_is_dash(slot):
     assert ck.summary(slot, []) == "—"
+
+
+# --- T52: «Шаг k.» только на первом пункте (R79), доработка (R75) ------------------------------------------------
+
+def test_step_header_only_on_first_item(adapter, task, slot, steps):
+    """№19: на следующих пунктах нет «Шаг 1» и prompt — только «Пункт n/N: …»."""
+    state = {}
+    ck.ask(Ctx(adapter), task, slot, 0, state)
+    assert adapter.last(CHAT)["text"].startswith("Шаг 1. ")
+    _press(adapter, task, slot, state, 0, True)
+    assert adapter.last(CHAT)["text"] == f"Пункт 2/3: {steps[1]}"
+    _press(adapter, task, slot, state, 1, True)
+    assert adapter.last(CHAT)["text"] == f"Пункт 3/3: {steps[2]}"
+    assert not any("Шаг" in t for t in adapter.texts(CHAT)[1:])
+
+
+def test_answered_item_buttons_cleared(adapter, task, slot):
+    state = {}
+    ck.ask(Ctx(adapter), task, slot, 0, state)
+    mid = adapter.last(CHAT)["message_id"]
+    ev = InButton(CHAT, data=f"ck:{TID}:0:0:y", message_id=mid)
+    ck.handle(Ctx(adapter, ev), task, slot, 0, state, ev)
+    assert (CHAT, mid) in adapter.cleared
+
+
+def _redo_task(content, previous):
+    t = _task(content)
+    t["previous"] = {"value": previous, "text": "Было: " + ck.summary({}, previous),
+                     "keep": [("↩️ Оставить как было", f"kp:{TID}:0")]}
+    return t
+
+
+def test_redo_shows_previous_and_keep_button(adapter, content, slot, steps):
+    prev = [{"item": s, "ok": True} for s in steps]
+    task = _redo_task(content, prev)
+    ck.ask(Ctx(adapter), task, slot, 0, {})
+    msg = adapter.last(CHAT)
+    assert "Было: 3/3 ✅" in msg["text"] and f"Пункт 1/3: {steps[0]}" in msg["text"]
+    assert msg["buttons"][-1] == [("↩️ Оставить как было", f"kp:{TID}:0")]
+    assert ck.can_keep({}) and not ck.can_keep({"answers": [{"item": steps[0], "ok": True}]})
 
 
 # --- сквозной тест: настоящий движок диалога (Bot.step) ----------------------------------------------------------
@@ -252,3 +297,38 @@ def test_e2e_checklist_items_by_buttons(handlers, bot, adapter, env, cfg):
         {"item": steps[2], "ok": True},
     ]
     assert "Общий вердикт по фиче?" in adapter.last(CHAT_E2E)["text"]
+
+
+def test_e2e_redo_keep_all_items(handlers, bot, adapter, env, cfg):
+    """R75: «Оставить как было» на чек-листе сохраняет все пункты разом; после ответа на пункт кнопка неактуальна."""
+    from hep import core
+    example = _load("ui_test")["example_input"]
+    created = human(env, agent_id="agent-1", template=REF, input=example, route_to="@disp",
+                    idempotency_key="e2e-redo", cfg=cfg)
+    tid = created["task_id"]
+    take(env, executor_id=EX, task_id=tid, cfg=cfg)
+    ctx = app.Ctx(env, adapter, cfg, executors.get_executor(env, EX), True, InText(CHAT_E2E, text=""))
+    handlers.start(ctx, tid)
+    for n, ok in enumerate(("y", "n", "y")):
+        _tap(bot, adapter, f"ck:{tid}:0:{n}:{ok}")
+    _tap(bot, adapter, f"ch:{tid}:1:0")
+    _tap(bot, adapter, f"ph:{tid}:2:skip")
+    _tap(bot, adapter, f"sk:{tid}:3")
+    _tap(bot, adapter, f"sub:{tid}")
+    prev = core.executor_view(env, tid)
+    core.review_task(env, task_id=tid, decision="redo", comment="Перепроверьте", actor_id="agent-1", cfg=cfg)
+
+    handlers.start_redo(ctx, tid, "Перепроверьте")
+    assert "Было: 2/3 ✅ · ❌" in adapter.last(CHAT_E2E)["text"]
+    _tap(bot, adapter, f"ck:{tid}:0:0:n")                              # ответил на пункт — набор уже новый
+    _tap(bot, adapter, f"kp:{tid}:0")
+    assert adapter.last(CHAT_E2E)["text"] == STALE
+    assert store.doc_get(env, "dialog", EX)["scratch"]["steps"]["answers"] == [{"item": example["steps"][0],
+                                                                               "ok": False}]
+
+    handlers.start_redo(ctx, tid, "Перепроверьте")                      # заново: кнопка снова работает
+    _tap(bot, adapter, f"kp:{tid}:0")
+    dlg = store.doc_get(env, "dialog", EX)
+    assert dlg["index"] == 1 and [a["ok"] for a in dlg["answers"]["steps"]] == [True, False, True]
+    assert "Общий вердикт по фиче?" in adapter.last(CHAT_E2E)["text"]
+    assert prev["state"] == "submitted"
