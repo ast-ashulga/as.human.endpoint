@@ -4,7 +4,7 @@ title: Финальная волна — бот: единые ожидания �
 wave: 2
 stage: 3
 lane: bot
-status: review
+status: done
 model: opus
 advisor: true
 owner: opus-impl
