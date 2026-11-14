@@ -464,3 +464,86 @@ def test_concurrent_take_threads(env):
     t = load(conn, tid)
     assert t["state"] == "accepted" and t["executor_id"] == winner
     assert [h["state"] for h in t["history"]].count("accepted") == 1
+
+
+# ---------------------------------------------------------------------------------------------- R46, R48
+
+def offer_sent(conn, tid, delivered, queued=()):
+    """Строка `task.offered` с доставками: `delivered` — доставлено (delivered_at задан), `queued` — в очереди."""
+    with store.tx(conn):
+        event_id = store.event_insert(conn, "task.offered", tid, {}, [*delivered, *queued])
+        for r in delivered:
+            store.mark_delivered(conn, event_id, r)
+    return event_id
+
+
+def test_abort_requeue_limit_expired_has_no_deliveries(env):
+    cfg, conn = env
+    tid = mk(conn, cfg)["id"]
+    offer_sent(conn, tid, ["tg2", "tg3", "tg4"])
+    for executor_id in ("tg2", "tg3", "tg4"):
+        take(conn, executor_id=executor_id, task_id=tid, cfg=cfg)
+        outcome = abort(conn, executor_id=executor_id, task_id=tid, reason="не могу", cfg=cfg)
+        if executor_id != "tg4":                    # переназначение: доставляем новое предложение
+            for ev in events_of(conn, tid, "task.offered")[1:]:
+                with store.tx(conn):
+                    for r in recipients(conn, ev["id"]):
+                        store.mark_delivered(conn, ev["id"], r)
+    assert outcome == "closed" and load(conn, tid)["state"] == "expired"
+    [ev] = events_of(conn, tid, "task.expired")
+    assert recipients(conn, ev["id"]) == []
+
+
+def test_routed_abort_expired_has_no_deliveries(env):
+    cfg, conn = env
+    tid = mk(conn, cfg, route_to="@u2")["id"]
+    offer_sent(conn, tid, ["tg2"])
+    take(conn, executor_id="tg2", task_id=tid, cfg=cfg)
+    assert abort(conn, executor_id="tg2", task_id=tid, reason="не моё", cfg=cfg) == "closed"
+    [ev] = events_of(conn, tid, "task.expired")
+    assert recipients(conn, ev["id"]) == []
+
+
+def test_timeout_routed_close_single_timeout_no_expired_deliveries(env):
+    cfg, conn = env
+    tid = mk(conn, cfg, route_to="@u2")["id"]
+    offer_sent(conn, tid, ["tg2"])
+    take(conn, executor_id="tg2", task_id=tid, cfg=cfg)
+    with store.tx(conn):
+        assert lifecycle.timeout(conn, _task.load(conn, tid)) == "closed"
+    [timeout_ev] = events_of(conn, tid, "task.timeout")
+    assert recipients(conn, timeout_ev["id"]) == ["tg2"]
+    [expired_ev] = events_of(conn, tid, "task.expired")
+    assert recipients(conn, expired_ev["id"]) == []
+    all_to_tg2 = conn.execute(
+        "SELECT e.kind FROM event_delivery d JOIN events e ON e.id = d.event_id "
+        "WHERE e.task_id = ? AND d.recipient = 'tg2' AND e.kind != 'task.offered'", (tid,)).fetchall()
+    assert [r["kind"] for r in all_to_tg2] == ["task.timeout"]
+
+
+def test_never_taken_expired_goes_to_delivered_offer_recipients(env):
+    cfg, conn = env
+    tid = mk(conn, cfg)["id"]
+    offer_sent(conn, tid, delivered=["tg2", "tg3"], queued=["tg4"])
+    with store.tx(conn):
+        lifecycle.expire(conn, _task.load(conn, tid), "никто не взял")
+    [ev] = events_of(conn, tid, "task.expired")
+    assert recipients(conn, ev["id"]) == ["tg2", "tg3"]     # по таблице (T25, R40), не пусто
+
+
+def test_finish_refund_without_recipients_uses_table(env):
+    cfg, conn = env
+    taken = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    untaken = mk(conn, cfg)["id"]
+    offer_sent(conn, untaken, delivered=["tg3"])
+    for tid in (taken, untaken):
+        cancel_task(conn, agent_id=AGENT, task_id=tid, reason="не нужно", mandate_id=MND)
+    [a] = events_of(conn, taken, "task.cancelled")
+    [b] = events_of(conn, untaken, "task.cancelled")
+    assert recipients(conn, a["id"]) == ["tg2"] and recipients(conn, b["id"]) == ["tg3"]
+    # явный пустой список — никому
+    c = mk(conn, cfg, "accepted", executor_id="tg4")["id"]
+    with store.tx(conn):
+        _task.finish_refund(conn, _task.load(conn, c), to="expired", actor="тест", recipients=[])
+    [d] = events_of(conn, c, "task.expired")
+    assert recipients(conn, d["id"]) == []

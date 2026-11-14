@@ -194,7 +194,9 @@ def requeue(conn, task: dict, cfg=None) -> None:
     task["executor_id"] = None
     task["complete_by"] = None
     if (task.get("reassign_count") or 0) >= 2:
-        expire(conn, task, "исчерпаны переназначения")
+        # задачу брали: исполнитель уже знает (ответ на abort или task.timeout), рассылка
+        # «невзятой» задачи по адресатам предложения здесь не нужна (R46)
+        expire(conn, task, "исчерпаны переназначения", recipients=[])
         return
     now = clock.now()
     sla = views.template_of(conn, task)["content"]["sla"]
@@ -205,10 +207,11 @@ def requeue(conn, task: dict, cfg=None) -> None:
     events.emit(conn, "task.offered", task, {}, cfg=cfg)
 
 
-def expire(conn, task: dict, note: str) -> dict:
+def expire(conn, task: dict, note: str, *, recipients: list[str] | None = None) -> dict:
     """Закрыть задачу как `expired` с возвратом денег (`_task.finish_refund`; из pending | offered |
-    accepted). `executor_id` не трогает: если он есть, исполнитель получает `task.expired`."""
-    return _task.finish_refund(conn, task, to="expired", actor="система", note=note)
+    accepted). `executor_id` не трогает: если он есть, исполнитель получает `task.expired`.
+    `recipients=None` — получатели по таблице (T25); после abort/timeout взятой задачи — `[]` (R46)."""
+    return _task.finish_refund(conn, task, to="expired", actor="система", note=note, recipients=recipients)
 
 
 def _record_abort(conn, task: dict, reason: str) -> None:
@@ -236,7 +239,7 @@ def _after_abort(conn, task: dict, cfg) -> str:
     if task.get("route_to"):
         task["executor_id"] = None
         task["complete_by"] = None
-        expire(conn, task, "отказался адресат")
+        expire(conn, task, "отказался адресат", recipients=[])   # задачу брали (R46)
         return "closed"
     requeue(conn, task, cfg)
     return "requeued" if task["state"] == "offered" else "closed"
