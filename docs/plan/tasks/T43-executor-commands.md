@@ -4,10 +4,10 @@ title: Бот — команды исполнителя /tasks /my /wallet /abor
 wave: 2
 stage: 3
 lane: bot
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T12, T23, T26]
 files: [hep/bot/executor.py, tests/test_executor_commands.py]
 verify: pytest -q tests/test_executor_commands.py
