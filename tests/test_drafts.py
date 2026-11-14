@@ -263,3 +263,15 @@ def test_slug_truncated_to_40_without_trailing_dash():
     assert len(s) <= 40 and not s.endswith("-") and not s.startswith("-")
     assert s == "a" * 39
     assert len(drafts.slug("слово " * 20)) <= 40
+
+
+def test_expand_carries_task_title_r69a(conn, cfg):
+    rec, created = resolve(conn, cfg, simple(task_title="Вывеска: {shop}"))
+    assert created and rec["content"]["task_title"] == "Вывеска: {shop}"
+    assert "task_title" not in drafts.expand(simple(), "demo", "p.demo/x", cfg)
+
+
+def test_inline_task_title_stoplist_r69a(conn, cfg):
+    with pytest.raises(HepError) as e:
+        resolve(conn, cfg, simple(task_title="Найти закладки у магазина"))
+    assert e.value.code == "template_rejected"

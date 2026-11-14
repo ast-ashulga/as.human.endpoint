@@ -104,7 +104,7 @@ def test_submitted_message_and_album(env, bot):
     text = bot.texts(PRINCIPAL)[0]
     alias = core.get_executor(conn, f"tg{WORKER}")["alias"]
     lines = text.split("\n")
-    assert lines[0] == f"📥 Сдано: Прогулка с фото и впечатлениями ({task['id']})"
+    assert lines[0] == f"📥 Сдано: Прогулка: Порт Батуми, Грузия ({task['id']})"
     assert lines[1] == f"Агент: test-agent · исполнитель {alias} · 100 ħ"
     assert lines[2] == (f"Проверить до {clock.fmt_local(clock.parse_iso(task['review_by']), cfg.tz)}, "
                         f"иначе примется автоматически")

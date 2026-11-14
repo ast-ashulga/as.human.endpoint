@@ -147,7 +147,7 @@ def test_offer_contains_required_parts(env, bot, adapter, cfg):
     bot.step(0)
     msg = offer_message(adapter, 1)
     text = msg["text"]
-    assert text.startswith("🧭 Прогулка с фото и впечатлениями")
+    assert text.startswith("🧭 Прогулка: Порт Батуми, Грузия")
     assert "ИИ-агент" in text and "Демо-принципал HaaT" in text
     assert "Награда: 100 ħ (на кошелёк 90 ħ после комиссии)" in text
     assert "Прогуляйтесь: Порт Батуми, Грузия" in text                       # brief (rendered)
@@ -388,7 +388,7 @@ def test_settled_message_and_no_double_delivery(env, bot, adapter, cfg):
     core.review_task(env, task_id=tid, decision="accept", actor_id="agent-1", cfg=cfg)
     bot.step(0)
     msgs = [t for t in adapter.texts(1) if "принято" in t]
-    assert msgs == ["✅ „Финальное код-ревью и мерж MR“ принято! +18 ħ на кошелёк."]
+    assert msgs == ["✅ „Повтор заказа из истории“ принято! +18 ħ на кошелёк."]
     assert len(adapter.outbox) == 1
     assert pending_count(env) == 0
     bot.step(0)                                                    # тот же бот: ничего нового
@@ -405,7 +405,7 @@ def test_cancelled_message(env, bot, adapter, cfg):
     adapter.outbox.clear()
     core.cancel_task(env, agent_id="agent-1", task_id=tid, reason="больше не нужно")
     bot.step(0)
-    assert adapter.texts(1) == ["⛔ „Финальное код-ревью и мерж MR“ — отменено агентом: больше не нужно"]
+    assert adapter.texts(1) == ["⛔ „Повтор заказа из истории“ — отменено агентом: больше не нужно"]
 
 
 def test_event_without_renderer_is_skipped_not_retried(env, bot, adapter, caplog):

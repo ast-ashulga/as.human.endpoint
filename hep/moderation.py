@@ -94,8 +94,9 @@ def check_rendered(rendered: dict) -> None:
 
 
 def check_description(inline: dict) -> None:
-    """title, brief, description и строки слотов (prompt, labels, items, options) → HepError('template_rejected')."""
-    texts = [str(inline.get(k) or "") for k in ("title", "brief", "description")]
+    """title, task_title (R69a), brief, description и строки слотов (prompt, labels, items, options) →
+    HepError('template_rejected')."""
+    texts = [str(inline.get(k) or "") for k in ("title", "task_title", "brief", "description")]
     texts.extend(_strings(inline.get("slots") or []))
     hits = find_violations(texts)
     if hits:

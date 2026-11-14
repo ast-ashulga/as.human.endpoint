@@ -315,11 +315,11 @@ def test_history_shows_dispatcher_actions_as_dispatcher_r61(db):
         {"state": "pending", "at": at, "actor": AGENT, "note": ""},
         {"state": "offered", "at": at, "actor": "tg1", "note": "одобрено диспетчером"},
         {"state": "accepted", "at": at, "actor": "tg2", "note": ""}])
-    assert [h["actor"] for h in view(conn, approved["id"])["history"]] == [AGENT, "диспетчер", ex["alias"]]
+    assert [h["actor"] for h in view(conn, approved["id"])["history"]] == [AGENT, "dispatcher", ex["alias"]]
     rejected = mk(conn, cfg, state="rejected", history=[
         {"state": "pending", "at": at, "actor": AGENT, "note": ""},
         {"state": "rejected", "at": at, "actor": "tg1", "note": "не годится"}])
-    assert [h["actor"] for h in view(conn, rejected["id"])["history"]] == [AGENT, "диспетчер"]
+    assert [h["actor"] for h in view(conn, rejected["id"])["history"]] == [AGENT, "dispatcher"]
 
 
 def test_draft_to_dispatcher_ambiguous_username_false_r62(db):
@@ -331,3 +331,170 @@ def test_draft_to_dispatcher_ambiguous_username_false_r62(db):
         "draft_to_dispatcher"] is False
     assert views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="tg1")["id"])[
         "draft_to_dispatcher"] is True
+
+
+# ---------------------------------------------------------------------------------------------- T36
+
+WALK_TITLE = "Прогулка: Порт Батуми, Грузия"
+
+
+def test_dispatcher_actor_latin_r77():
+    assert views.DISPATCHER_ACTOR == "dispatcher"
+
+
+def test_title_in_agent_and_executor_view_r69(db):
+    cfg, conn = db
+    t = mk(conn, cfg)
+    assert view(conn, t["id"])["title"] == WALK_TITLE
+    assert views.executor_view(conn, t["id"])["title"] == WALK_TITLE
+    # старая задача без rendered.title — название шаблона
+    old = mk(conn, cfg, rendered={"brief": "x", "items": {}, "near": {}})
+    assert view(conn, old["id"])["title"] == "Прогулка с фото и впечатлениями"
+    assert views.executor_view(conn, old["id"])["title"] == "Прогулка с фото и впечатлениями"
+
+
+def test_terms_near_skips_slots_without_radius_r69a():
+    task = {"reward": 1, "rendered": {"near": {
+        "a": {"lat": 1, "lon": 2, "radius_m": 300, "strict": True},
+        "b": {"lat": 1, "lon": 2, "radius_m": None, "strict": False}}}}
+    assert views.terms_view(task)["near"] == {"a": 300}
+    only_none = {"reward": 1, "rendered": {"near": {"b": {"lat": 1, "lon": 2, "radius_m": None, "strict": False}}}}
+    assert "near" not in views.terms_view(only_none)
+
+
+def test_terms_near_from_rendered_r71(db):
+    cfg, conn = db
+    assert views.terms_view(mk(conn, cfg))["near"] == {"checkin": 1500}      # example_input: radius_m 1500
+    assert "near" not in views.terms_view(mk(conn, cfg, ref=REVIEW))
+
+
+NEUTRAL = "исполнитель не завершил задачу (причина в aborts): ждите другого исполнителя или отмените cancel_task"
+
+
+def test_next_after_abort_offered_r73(db):
+    """R73/R75a: таймауты тоже пишут в aborts (`lifecycle.timeout` → «срок вышел»), а причина отказа — свободный
+    текст, поэтому подсказка нейтральная для любой последней записи aborts."""
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    aborts = [{"executor_id": "tg2", "alias": ex["alias"], "reason": "не успеваю", "at": "2026-11-13T10:00:00+00:00"}]
+    after = mk(conn, cfg, state="offered", aborts=aborts, excluded=["tg2"])
+    assert view(conn, after["id"])["next"] == NEUTRAL
+    assert view(conn, mk(conn, cfg, state="offered")["id"])["next"] == "ждите через get_task (wait_seconds до 55)"
+    taken_again = mk(conn, cfg, state="accepted", executor_id="tg2", aborts=aborts)
+    assert view(conn, taken_again["id"])["next"] == "ждите через get_task (wait_seconds до 55)"
+
+
+def test_next_after_real_abort_r73(db):
+    """Настоящий путь: взял → отказался → requeue в offered."""
+    from hep.core import lifecycle
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    t = mk(conn, cfg)
+    lifecycle.take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)
+    assert lifecycle.abort(conn, executor_id="tg2", task_id=t["id"], reason="заболел", cfg=cfg) == "requeued"
+    v = view(conn, t["id"])
+    assert v["state"] == "offered" and v["next"] == NEUTRAL
+
+
+def test_next_after_real_timeout_r75a(db):
+    """Таймаут по complete_by пишет в aborts «срок вышел» и возвращает задачу в offered — подсказка нейтральная."""
+    from hep.core import lifecycle
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    t = mk(conn, cfg)
+    lifecycle.take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)
+    with store.tx(conn):
+        task = _task.load(conn, t["id"])
+        assert lifecycle.timeout(conn, task) == "requeued"
+    v = view(conn, t["id"])
+    assert v["state"] == "offered" and v["aborts"][-1]["reason"] == "срок вышел" and v["next"] == NEUTRAL
+
+
+def test_executor_view_previous_result_r75(db):
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    result = {"impressions": "было тихо", "photos": [{"sha256": "ab", "path": "/m/a.jpg"}]}
+    at = "2026-11-13T09:00:00+00:00"
+    own = [{"state": "offered", "at": at, "actor": AGENT, "note": ""},
+           {"state": "accepted", "at": at, "actor": ex["alias"], "note": ""},
+           {"state": "submitted", "at": at, "actor": ex["alias"], "note": ""},
+           {"state": "accepted", "at": at, "actor": AGENT, "note": "доработка"}]
+    redo = mk(conn, cfg, state="accepted", executor_id="tg2", redo_count=1, ever_submitted=1, result=result,
+              history=own)
+    assert views.executor_view(conn, redo["id"])["previous_result"] == result
+    first = mk(conn, cfg, state="accepted", executor_id="tg2")
+    assert "previous_result" not in views.executor_view(conn, first["id"])
+    sub = mk(conn, cfg, state="submitted", executor_id="tg2", redo_count=1, result=result, history=own[:3])
+    assert "previous_result" not in views.executor_view(conn, sub["id"])
+    # R75a: сдавал другой — поля нет
+    other = [{**h, "actor": "Другой"} if h["state"] == "submitted" else h for h in own]
+    foreign = mk(conn, cfg, state="accepted", executor_id="tg2", redo_count=1, ever_submitted=1, result=result,
+                 history=other)
+    assert "previous_result" not in views.executor_view(conn, foreign["id"])
+
+
+def test_previous_result_not_leaked_to_next_executor_r75a(db):
+    """take → submit → redo → abort → take другим: прежний результат первого второму не показывается."""
+    from hep.core import lifecycle, review
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    executors.register_executor(conn, chat_id=3, username="bob", name="Боб")
+    t = mk(conn, cfg, ref=WALK)
+    content = views.template_of(conn, t)["content"]
+    lifecycle.take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)
+    place = t["input"]["place"]
+    result = {"checkin": {"lat": place["lat"], "lon": place["lon"], "at": "2026-11-13T09:00:00+00:00", "live": False},
+              "photos": [{"sha256": f"{i:064x}", "bytes": 10} for i in range(3)],
+              "impressions": "я" * 120}
+    lifecycle.submit(conn, executor_id="tg2", task_id=t["id"], result=result, cfg=cfg)
+    review.review_task(conn, task_id=t["id"], decision="redo", comment="ещё фото", actor="agent", actor_id=AGENT,
+                       mandate_id=MND, cfg=cfg)
+    mine = views.executor_view(conn, t["id"])
+    assert mine["state"] == "accepted" and mine["previous_result"]["impressions"] == "я" * 120
+    # отказ во время доработки возвращает прежний результат заказчику (protocol: правило 1) — задача не уходит
+    # в очередь, взять её другому нельзя
+    assert lifecycle.abort(conn, executor_id="tg2", task_id=t["id"], reason="не успеваю", cfg=cfg) == "returned"
+    assert content["redo_limit"] == 1
+    with pytest.raises(HepError) as e:
+        lifecycle.take(conn, executor_id="tg3", task_id=t["id"], cfg=cfg)
+    assert code(e) == "task_unavailable"
+    assert "previous_result" not in views.executor_view(conn, t["id"])
+    # если задача с чужим результатом всё же окажется у другого (accepted, redo_count > 0) — поля нет
+    with store.tx(conn):
+        task = _task.load(conn, t["id"])
+        conn.execute("UPDATE task SET state = 'accepted', executor_id = 'tg3' WHERE id = ?", (t["id"],))
+    v = views.executor_view(conn, t["id"])
+    assert v["state"] == "accepted" and task["redo_count"] >= 1 and "previous_result" not in v
+def test_executor_view_is_routed_r78(db):
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    assert views.executor_view(conn, mk(conn, cfg, route_to="@eve")["id"])["is_routed"] is True
+    assert views.executor_view(conn, mk(conn, cfg)["id"])["is_routed"] is False
+
+
+def test_wallet_view_r78(db):
+    import hep.core
+    from hep import haatpay
+    cfg, conn = db
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    executors.register_executor(conn, chat_id=3, username="bob", name="Боб")
+    assert hep.core.wallet_view(conn, "tg2") == {"balance": 0, "pending": 0, "movements": []}
+    paid = mk(conn, cfg, state="settled", executor_id="tg2")
+    with store.tx(conn):
+        haatpay.mint(conn, "executor:tg2", 7, "Подарок")
+        payout = haatpay.create_payout(conn, deal_id=paid["deal_id"], payee="executor:tg2", fee_pct=cfg.fee_pct,
+                                       idem_key="po:test")
+    net = payout["amount"]["value"] if isinstance(payout["amount"], dict) else payout["amount"]
+    acc = mk(conn, cfg, state="accepted", executor_id="tg2")
+    sub = mk(conn, cfg, state="submitted", executor_id="tg2", ever_submitted=1)
+    dis = mk(conn, cfg, state="disputed", executor_id="tg2", ever_submitted=1)
+    mk(conn, cfg, state="accepted", executor_id="tg3")                      # чужая
+    mk(conn, cfg, state="offered")                                          # не взята
+    w = hep.core.wallet_view(conn, "tg2")
+    assert w["balance"] == 7 + int(net)
+    assert w["pending"] == sum(t["terms"]["net_to_executor"] for t in (acc, sub, dis))
+    first, second = w["movements"]                                          # новые сверху
+    assert first == {"amount": int(net), "title": WALK_TITLE, "memo": first["memo"], "at": first["at"]}
+    assert first["memo"] and first["at"]
+    assert second["amount"] == 7 and second["title"] is None and second["memo"] == "Подарок"
+    assert set(second) == {"amount", "title", "memo", "at"}

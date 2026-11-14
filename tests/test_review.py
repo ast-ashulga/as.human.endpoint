@@ -597,7 +597,7 @@ def test_resolve_decided_by_dispatcher_and_agent_history_r61(env, winner, state)
     assert stored["history"][-1]["actor"] == "tg1"
     view = get_task(conn, agent_id=AGENT, task_id=task["id"], mandate_id=MND)
     assert view["decided_by"] == "dispatcher"
-    assert view["history"][-1]["actor"] == "диспетчер"
+    assert view["history"][-1]["actor"] == "dispatcher"
     alias = executors.get_executor(conn, "tg1")["alias"]
     assert "tg1" not in str(view["history"]) and alias not in str(view["history"])
 

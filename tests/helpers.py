@@ -287,7 +287,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 
 
 def make_draft(conn, *, inline, principal_id="demo", screened=False, status="draft", blocked_reason=None) -> dict:
-    """Черновик в базе без `drafts.py`: `inline` (title, brief, slots[, input_schema, example_input, tags, sla,
+    """Черновик в базе без `drafts.py`: `inline` (title, brief, slots[, task_title, input_schema, example_input, tags, sla,
     description]) раскрывается в полный шаблон как `drafts.expand` (reward range 1–100:10, risk R1, redo_limit 1),
     пишется `templates.insert_version(status=…, visibility='private', owner=principal_id, created_by='test-agent')`.
     `content_hash` — хэш самого `inline` (как у настоящего черновика: по нему находится точный дубль).
@@ -303,7 +303,8 @@ def make_draft(conn, *, inline, principal_id="demo", screened=False, status="dra
         content = {
             "hep": "0.0", "id": tid, "version": "0.0.1", "title": inline["title"], "brief": inline["brief"],
             "slots": inline["slots"],
-            **{k: inline[k] for k in ("input_schema", "example_input", "description", "tags") if k in inline},
+            **{k: inline[k] for k in ("task_title", "input_schema", "example_input", "description", "tags")
+               if k in inline},
             "reward": {"currency": "HAT", "model": "range", "min": 1, "max": 100, "default": 10},
             "sla": inline.get("sla") or {"accept_within": "PT12H", "complete_within": "PT24H", "review_within": "PT12H"},
             "evidence": {"level": slots.derive_evidence(inline["slots"])},

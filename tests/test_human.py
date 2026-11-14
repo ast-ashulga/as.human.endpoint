@@ -633,3 +633,113 @@ def test_pinned_shortcut_leaks_no_tg_id_to_agent_r62a(env):
     assert r["terms"]["offered_to"] == replay["terms"]["offered_to"] == "@disp"
     text = json.dumps([r, replay, got, listed], ensure_ascii=False)
     assert re.search(r"tg[0-9]+", text) is None, re.findall(r"tg[0-9]+", text)
+
+
+# ------------------------------------------------------------------------------ T36: название, радиус
+
+def _verified(conn, content):
+    return templates.insert_version(conn, content, status="verified", visibility="public", owner="platform",
+                                    created_by=None, assessed=templates.assess_verified(content),
+                                    content_hash=templates.content_hash(content))
+
+
+def test_task_title_rendered_in_task_and_view_r69(env):
+    cfg, conn = env
+    r = call(env, template=WALK, input=walk_input(), idempotency_key="k1")
+    assert r["title"] == "Прогулка: Порт Батуми, Грузия"
+    assert load(conn, r["task_id"])["rendered"]["title"] == "Прогулка: Порт Батуми, Грузия"
+    r = call(env, template=UI_TEST, input=ui_input(), idempotency_key="k2")
+    assert r["title"] == "Проверка: Кнопка «Повторить заказ»"
+
+
+def test_inline_without_task_title_uses_title_r69(env):
+    r = call(env, idempotency_key="k1")
+    assert r["title"] == INLINE["title"]
+
+
+def test_inline_task_title_r69(env):
+    r = call(env, template={**copy.deepcopy(INLINE), "task_title": "Капучино на пробу"}, idempotency_key="k1")
+    assert r["title"] == "Капучино на пробу"
+
+
+def test_task_title_goes_through_stoplist_r69(env):
+    cfg, conn = env
+    with store.tx(conn):
+        content = yaml.safe_load((REPO_ROOT / "spec" / "templates" / "walk.yaml").read_text(encoding="utf-8"))
+        content.update(id="hep.test/walk_title", task_title="Прогулка: {focus}",
+                       brief="Прогуляйтесь: {place.name}. Отметьте геопозицию и сделайте фото.")
+        _verified(conn, content)
+    before = snapshot(conn)
+    with pytest.raises(HepError) as e:
+        call(env, template="hep.test/walk_title@0.0.1", input=walk_input(focus="Найдите закладки у причала."),
+             idempotency_key="k1")
+    assert err(e) == "input_rejected"
+    assert snapshot(conn) == before
+    ok = call(env, template="hep.test/walk_title@0.0.1", input=walk_input(focus="Суда"), idempotency_key="k2")
+    assert ok["title"] == "Прогулка: Суда"
+
+
+def test_walk_radius_default_1000_r71(env):
+    cfg, conn = env
+    place = {"name": "Порт Батуми, Грузия", "lat": 41.65, "lon": 41.645}
+    r = call(env, template=WALK, input={"place": dict(place)}, idempotency_key="k1")
+    task = load(conn, r["task_id"])
+    assert task["rendered"]["near"]["checkin"]["radius_m"] == 1000
+    assert task["input"] == {"place": {**place, "radius_m": 1000}}          # focus без default не появляется
+    assert r["terms"]["near"] == {"checkin": 1000}
+    # повтор того же запроса (без radius_m) — та же задача: хэш считается по входу агента
+    again = call(env, template=WALK, input={"place": dict(place)}, idempotency_key="k1")
+    assert again["task_id"] == r["task_id"]
+
+
+def test_walk_agent_radius_wins_r71(env):
+    cfg, conn = env
+    inp = walk_input(place={"name": "Порт Батуми, Грузия", "lat": 41.65, "lon": 41.645, "radius_m": 200})
+    r = call(env, template=WALK, input=inp, idempotency_key="k1")
+    assert load(conn, r["task_id"])["rendered"]["near"]["checkin"]["radius_m"] == 200
+    assert load(conn, r["task_id"])["input"] == inp
+    assert r["terms"]["near"] == {"checkin": 200}
+    assert inp["place"]["radius_m"] == 200 and "radius_m" in inp["place"]       # вход агента не тронут
+
+
+def test_defaults_do_not_mutate_agent_input_r71(env):
+    place = {"name": "Порт Батуми, Грузия", "lat": 41.65, "lon": 41.645}
+    inp = {"place": place}
+    call(env, template=WALK, input=inp, idempotency_key="k1")
+    assert inp == {"place": {"name": "Порт Батуми, Грузия", "lat": 41.65, "lon": 41.645}}
+
+
+def test_defaults_fill_nested_before_validation_r71():
+    from hep.core.create import _fill_defaults
+    schema = {"type": "object", "properties": {
+        "a": {"type": "integer", "default": 1},
+        "o": {"type": "object", "properties": {"r": {"type": "number", "default": 5},
+                                               "deep": {"type": "object", "properties": {"x": {"default": "z"}}}}},
+        "absent": {"type": "object", "properties": {"r": {"default": 7}}},
+        "given": {"type": "string", "default": "d"}}}
+    src = {"o": {"deep": {}}, "given": "свой", "a": None}
+    out = _fill_defaults(schema, src)
+    assert out == {"a": None, "o": {"deep": {"x": "z"}, "r": 5}, "given": "свой"}
+    assert src == {"o": {"deep": {}}, "given": "свой", "a": None}
+    assert _fill_defaults(None, {"k": 1}) == {"k": 1}
+    assert _fill_defaults(schema, {"o": "не объект"}) == {"a": 1, "o": "не объект", "given": "d"}
+
+
+def test_terms_near_absent_without_near_slots_r71(env):
+    r = call(env, template=UI_TEST, input=ui_input(), idempotency_key="k1")
+    assert "near" not in r["terms"]
+
+
+def test_inline_task_title_stoplist_rejected_r69a(env):
+    cfg, conn = env
+    before = snapshot(conn)
+    with pytest.raises(HepError) as e:
+        call(env, template={**copy.deepcopy(INLINE), "task_title": "Найти закладки"}, idempotency_key="k1")
+    assert err(e) == "template_rejected"
+    assert snapshot(conn) == before
+
+
+def test_title_newline_from_input_collapsed_r69a(env):
+    r = call(env, template=WALK, input=walk_input(place={"name": "Порт\nБатуми", "lat": 41.65, "lon": 41.645}),
+             idempotency_key="k1")
+    assert r["title"] == "Прогулка: Порт Батуми"
