@@ -4,7 +4,7 @@ title: Блокировка черновика отклоняет его зад�
 wave: 2
 stage: 4
 lane: templates
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
