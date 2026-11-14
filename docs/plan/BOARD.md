@@ -16,11 +16,10 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `░░░░░░░░░░░░░░░░░░░░ 0/10 (0%)` |
 | Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
 
-## 🟦 Готовы к старту (3)
+## 🟦 Готовы к старту (2)
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟦 | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | — |
 | 🟦 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | — |
 | 🟦 | T43 | [Бот — команды исполнителя /tasks /my /wallet /abort с причиной](tasks/T43-executor-commands.md) | sonnet | T12, T23, T26 | — |
 
@@ -28,14 +27,16 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| 🟨 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
+| 🟨 | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | opus-impl |
 | 🟨 | T44 | [Бот — приёмка принципалом (task.submitted, кнопки, /review)](tasks/T44-principal-bot.md) | sonnet | T12, T24, T25, T26 | sonnet-impl |
 | 🟨 | T50 | [MCP-сервер — все десять инструментов, ожидание, фото](tasks/T50-mcp-full.md) | sonnet | G1, T20, T26, T32 | sonnet-impl |
 | 🟨 | T51 | [Консоль — seed-walks, просмотр, review, cancel, wallet, mandate, audit](tasks/T51-cli-full.md) | haiku | T07, T20, T26, T32 | haiku-impl |
 
-## 🟪 На ревью (0)
+## 🟪 На ревью (1)
 
-—
+| | id | Задача | Модель | Зависит от | Исполнитель |
+| --- | --- | --- | --- | --- | --- |
+| 🟪 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 
 ## 🟥 Заблокированы (0)
 
@@ -73,7 +74,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
 | ✅ | T20 | [Мандат — полный порядок проверок, ledger, get_mandate](tasks/T20-mandate.md) | sonnet | T13 | sonnet-impl |
-| 🟦 | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | — |
+| 🟨 | T21 | [human() целиком — 9 шагов в одной транзакции, черновики, pending](tasks/T21-human-full.md) | opus + advisor | T20, T30, T31, T26 | opus-impl |
 | 🟦 | T22 | [Таймеры — ленивая проверка сроков и sweep](tasks/T22-timers.md) | opus + advisor | T23, T24 | — |
 | ✅ | T23 | [Жизненный цикл на стороне исполнителя — take, hide, abort, переназначение, отмена](tasks/T23-lifecycle.md) | opus + advisor | T13, T20 | opus-impl |
 | ✅ | T24 | [Приёмка — accept, redo, dispute (агент и принципал), решение спора, автоприёмка](tasks/T24-review.md) | sonnet + advisor | T13, T20 | sonnet-impl |
@@ -82,7 +83,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | ✅ | T30 | [Черновики — описание на месте → приватный черновик](tasks/T30-drafts.md) | sonnet + advisor | T04, T31 | sonnet-impl |
 | ✅ | T31 | [Модерация — стоп-лист и очистка подстановок](tasks/T31-moderation.md) | haiku | T01 | haiku-impl |
 | ✅ | T32 | [Каталог шаблонов — find_templates, get_template, статистика](tasks/T32-catalog.md) | sonnet | T13 | sonnet-impl |
-| 🟨 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
+| 🟪 | T33 | [Действия диспетчера в ядре — одобрение, блокировка, verify, deprecate, навыки, споры](tasks/T33-dispatch-core.md) | sonnet | T13, T32, T24 | sonnet-impl |
 | ✅ | T40 | [Бот — слот photo (скачивание, sha256, счётчик, Готово/Пропустить)](tasks/T40-slot-photo.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T41 | [Бот — слот location (строгий радиус, lenient, живая трансляция)](tasks/T41-slot-location.md) | sonnet | T11, T13 | sonnet-impl |
 | ✅ | T42 | [Бот — слот checklist (пункты по одному, свои подписи кнопок)](tasks/T42-slot-checklist.md) | haiku | T11, T13, T47 | haiku-impl |
@@ -325,7 +326,7 @@ flowchart LR
   style T13 fill:#c8f7c5
   style T14 fill:#c8f7c5
   style T20 fill:#c8f7c5
-  style T21 fill:#cfe3ff
+  style T21 fill:#fff3b0
   style T22 fill:#cfe3ff
   style T23 fill:#c8f7c5
   style T24 fill:#c8f7c5
@@ -334,7 +335,7 @@ flowchart LR
   style T30 fill:#c8f7c5
   style T31 fill:#c8f7c5
   style T32 fill:#c8f7c5
-  style T33 fill:#fff3b0
+  style T33 fill:#e6d4ff
   style T40 fill:#c8f7c5
   style T41 fill:#c8f7c5
   style T42 fill:#c8f7c5

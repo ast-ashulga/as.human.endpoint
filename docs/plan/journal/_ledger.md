@@ -48,3 +48,4 @@
 - 2026-11-14  T23 ревью (opus): Approved; слит, done. Отложено T23: при правиле 1 (возврат в submitted) принципал не получает повторного task.submitted — кандидат в T44/T46/wave 3; hide не требует регистрации; take читает навыки только из terms.skills.
 - 2026-11-14  T33 impl done a190991 (793 passed); вопрос о проверке диспетчера → R50 (dispatcher_id обязателен везде), fix round 1.
 - 2026-11-14  T51 impl done 3237c49 (786 passed) → R51 (agent_id 'console'), fix round 1.
+- 2026-11-14  T33 fix 1 6c49b1e (794 passed; R50) → ревью. Выдана T21 opus-impl.
