@@ -4,10 +4,10 @@ title: После прогона — документы: решения R68–R8
 wave: 2
 stage: 5
 lane: docs
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T29, T36, T37, T49, T52, T53, T54]
 files: [docs/protocol.md, docs/agent-interface.md, docs/telegram-bot.md, docs/examples.md, docs/implementation-plan.md, docs/plan/contracts.md, docs/plan/rulings.md, docs/plan/coverage.md, docs/plan/tasks/T60-ac-walk.md, docs/plan/tasks/T61-ac-dev.md, docs/plan/tasks/T62-ac-drafts.md, docs/plan/tasks/T63-ac-core.md, docs/plan/tasks/T64-ac-review.md, docs/plan/tasks/T65-ac-races.md, docs/plan/tasks/T66-ac-mcp.md, docs/plan/tasks/T67-ac-config.md, docs/plan/tasks/T70-docs-sync.md]
 verify: python3 docs/plan/board.py --check
