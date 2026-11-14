@@ -139,6 +139,16 @@ def handle_is_dispatcher(handle: str, cfg) -> bool:
     return not _is_chat_handle(value) and value in names
 
 
+def route_is_dispatcher(conn, route_to, cfg) -> bool:
+    """Адресат `route_to` — диспетчер (R58): зарегистрированный адресат, которого `is_dispatcher` признаёт
+    по любой записи (id или ник), или сам адрес совпал с записью `HEP_DISPATCHERS` (адресат ещё не
+    зарегистрирован). Один признак для `create` (offered вместо pending) и вида для бота."""
+    if not route_to:
+        return False
+    target = find_by_handle(conn, route_to)
+    return (target is not None and is_dispatcher(target, cfg)) or handle_is_dispatcher(route_to, cfg)
+
+
 def has_skills(executor: dict, skills: list[str], cfg) -> bool:
     """Диспетчер — все навыки."""
     if is_dispatcher(executor, cfg):

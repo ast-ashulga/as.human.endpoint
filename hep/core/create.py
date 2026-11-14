@@ -2,13 +2,15 @@
 
 Порядок (docs/protocol.md «Вызов human», docs/agent-interface.md «Порядок проверок»):
 1 конверт → 2 мандат → 3 идемпотентность → 4 шаблон (ссылка: `templates.resolve`; описание:
-`drafts.resolve_inline` + та же проверка годности для новой задачи, R49) и маска/черновики мандата →
+`allow_drafts` мандата, затем `drafts.resolve_inline` + та же проверка годности для новой задачи, R49) и
+маска/черновики мандата →
 5 input, подстановка, стоп-лист по отрендеренному тексту → 6 награда (черновик — коридор песочницы),
 риск черновика, адресат (`not_eligible`), `parent_task` → 7 бюджет мандата → 8 оплата в сделку →
 9 задача `pending` (первая задача непроверенного черновика, не адресованная диспетчеру) или `offered`,
 резерв мандата, события. Шаги 2–9 — одна транзакция: при любой ошибке не остаётся ни черновика, ни
 сделки, ни задачи, ни резерва, ни события. О шаблонах и исполнителях до проверки мандата ничего не сообщается.
 """
+import re
 import uuid
 
 import jsonschema
@@ -20,6 +22,8 @@ from hep.errors import HepError
 
 _MAX_STR = 200
 _DRAFT_RISKS = ("R0", "R1")   # черновик выше R1 → risk_not_allowed
+# адресат: `@username` или `tg<цифры>` (agent-interface.md#route_to); только ASCII, без пробелов (R10)
+_ROUTE_TO = re.compile(r"@[A-Za-z0-9_]+|tg[0-9]+")
 
 
 def _envelope(template, input, reward, route_to, parent_task, idempotency_key) -> None:
@@ -37,6 +41,8 @@ def _envelope(template, input, reward, route_to, parent_task, idempotency_key) -
                         ("idempotency_key", idempotency_key)):
         if value is not None and not (isinstance(value, str) and value.strip() and len(value) <= _MAX_STR):
             raise bad(f"{name} должен быть непустой строкой не длиннее {_MAX_STR} символов")
+    if route_to is not None and _ROUTE_TO.fullmatch(route_to) is None:
+        raise bad("route_to: нужен @username или tg<chat_id>", route_to=route_to)
 
 
 def _input_error(err) -> HepError:
@@ -133,6 +139,10 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
             raise HepError("bad_state", "В мандате не указан принципал")
         created = False
         if isinstance(template, dict):
+            # описание на месте — всегда черновик: без права на черновики разбирать его незачем (drafts_denied
+            # раньше bad_template / template_rejected); маска и черновик по ссылке — check_template ниже
+            if m.get("allow_drafts") is not True:
+                raise HepError("drafts_denied", "Мандат не разрешает черновики")
             record, created = drafts.resolve_inline(conn, principal_id=principal_id, agent_id=agent_id,
                                                     inline=template, cfg=cfg)
             if not created:          # дубль: та же годность для новой задачи, что и по ссылке (R49)
@@ -155,8 +165,8 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
         to_dispatcher = False
         notices: list[str] = []
         if route_to is not None:
-            # тот же признак, что у вида для бота (views._draft_to_dispatcher)
-            to_dispatcher = executors.handle_is_dispatcher(route_to, cfg)
+            # тот же признак, что у вида для бота (views._draft_to_dispatcher), R58
+            to_dispatcher = executors.route_is_dispatcher(conn, route_to, cfg)
             target = executors.find_by_handle(conn, route_to)
             if target is None:
                 notices.append("Исполнитель не зарегистрирован: предложение придёт после /start.")

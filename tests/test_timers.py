@@ -257,7 +257,7 @@ def test_work_by_without_submit_expires(env):
     clock.advance(timedelta(hours=30))
     take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)            # complete_by = work_by T0+36
     clock.advance(timedelta(hours=6))
-    assert timers.sweep(conn) == 1                                       # timeout → offered → expired: одна задача
+    assert timers.sweep(conn) == 1                                       # timeout → expired (R60): одна задача
     task = load(conn, t["id"])
     assert task["state"] == "expired" and task["executor_id"] is None
     assert bal(conn) == before and ledger(conn)["reserved"] == 0
@@ -393,3 +393,39 @@ def test_sweep_logs_and_skips_failing_task(env, monkeypatch, caplog):
     assert kinds(conn, bad) == []
     assert ledger(conn)["reserved"] == 100                              # вернулись деньги только второй
     assert any(bad in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+# ---------- T27 ----------
+
+def test_work_by_timeout_closes_directly_r60(env):
+    """R60: таймаут по `work_by` без сдачи — сразу `expired`, `task.timeout {outcome: closed}`, без
+    промежуточного `offered` и без `task.offered`."""
+    cfg, conn = env
+    t = mk(conn, cfg, accept_by=clock.iso(clock.now() + timedelta(hours=36)))
+    clock.advance(timedelta(hours=30))
+    take(conn, executor_id="tg2", task_id=t["id"], cfg=cfg)            # complete_by = work_by T0+36
+    clock.advance(timedelta(hours=6))
+    assert timers.sweep(conn) == 1
+    task = load(conn, t["id"])
+    assert task["state"] == "expired" and task["reassign_count"] == 0
+    # make_task событий не пишет: задача без task.offered до и после таймаута
+    assert kinds(conn, t["id"]) == ["task.expired", "task.timeout"]
+    assert event_data(conn, t["id"], "task.timeout") == [{"outcome": "closed"}]
+    assert recipients(conn, t["id"], "task.timeout") == ["tg2"]
+    assert recipients(conn, t["id"], "task.expired") == []
+
+
+def test_sweep_inside_transaction_raises(env):
+    cfg, conn = env
+    with pytest.raises(RuntimeError):
+        with store.tx(conn):
+            timers.sweep(conn)
+
+
+def test_apply_due_warns_when_steps_exhausted(env, monkeypatch, caplog):
+    cfg, conn = env
+    t = mk(conn, cfg)
+    monkeypatch.setattr(timers, "_step", lambda conn, task, now: True)
+    with caplog.at_level("WARNING", logger="hep.timers"):
+        assert apply(conn, t["id"]) == 1
+    assert any(t["id"] in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)

@@ -547,3 +547,55 @@ def test_finish_refund_without_recipients_uses_table(env):
         _task.finish_refund(conn, _task.load(conn, c), to="expired", actor="тест", recipients=[])
     [d] = events_of(conn, c, "task.expired")
     assert recipients(conn, d["id"]) == []
+
+
+# ---------------------------------------------------------------------------------------------- T27
+
+def test_routed_hide_by_addressee_notifies_nobody_r59(env):
+    """R59: адресат уже получил «Скрыто» — `task.expired` («срок вышел») не доставляется никому."""
+    cfg, conn = env
+    from hep.core import events
+    tid = mk(conn, cfg, route_to="@u2")["id"]
+    with store.tx(conn):                                   # предложение доставлено адресату (R40)
+        events.emit(conn, "task.offered", _task.load(conn, tid), {}, cfg=cfg)
+    [offer] = events_of(conn, tid, "task.offered")
+    assert recipients(conn, offer["id"]) == ["tg2"]
+    with store.tx(conn):
+        conn.execute("UPDATE event_delivery SET delivered_at = ? WHERE event_id = ?",
+                     (clock.iso(clock.now()), offer["id"]))
+    assert hide(conn, executor_id="tg2", task_id=tid)["state"] == "expired"
+    [ev] = events_of(conn, tid, "task.expired")
+    assert recipients(conn, ev["id"]) == []
+
+
+def test_timeout_at_work_by_closes_without_requeue_r60(env):
+    """R60: `complete_by` вышел вместе с `work_by`, результата не было → сразу `expired`, исход 'closed',
+    без переназначения и без мёртвого `task.offered`; `task.timeout` — только исполнителю."""
+    cfg, conn = env
+    before = bal(conn)
+    tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    t = load(conn, tid)
+    clock.advance(clock.parse_iso(t["work_by"]) - clock.now())          # ровно work_by
+    with store.tx(conn):
+        assert lifecycle.timeout(conn, _task.load(conn, tid)) == "closed"
+    t = load(conn, tid)
+    assert t["state"] == "expired" and t["executor_id"] is None and t["reassign_count"] == 0
+    assert "offered" not in [h["state"] for h in t["history"][1:]]
+    assert events_of(conn, tid, "task.offered") == []
+    [ev] = events_of(conn, tid, "task.timeout")
+    assert ev["data"] == {"outcome": "closed"} and recipients(conn, ev["id"]) == ["tg2"]
+    [exp] = events_of(conn, tid, "task.expired")
+    assert recipients(conn, exp["id"]) == []
+    assert t["aborts"][0]["executor_id"] == "tg2" and t["aborts"][0]["reason"] == "срок вышел"
+    assert_refunded(conn, before)
+
+
+def test_timeout_before_work_by_still_requeues_r60(env):
+    """R60 касается только `work_by`: `complete_by` раньше `work_by` — по-прежнему переназначение."""
+    cfg, conn = env
+    tid = mk(conn, cfg, "accepted", executor_id="tg2")["id"]
+    t = load(conn, tid)
+    clock.advance(clock.parse_iso(t["work_by"]) - clock.now() - timedelta(seconds=1))
+    with store.tx(conn):
+        assert lifecycle.timeout(conn, _task.load(conn, tid)) == "requeued"
+    assert load(conn, tid)["state"] == "offered"

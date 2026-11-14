@@ -2,7 +2,8 @@
 
 Вид для агента — `docs/agent-interface.md#задача-в-ответе`. Агент не видит: `executor_id`, `chat_id`,
 ник исполнителя, пути к файлам (`path` у фото). Исполнитель в виде — псевдоним; в истории вместо
-идентификатора исполнителя тоже псевдоним. `result` и `evidence` — только после первой сдачи.
+идентификатора исполнителя тоже псевдоним, действия диспетчера — «диспетчер» (R61). `result` и `evidence` —
+только после первой сдачи.
 Чужая и несуществующая задача для агента одинаково `task_not_found`.
 """
 import re
@@ -13,6 +14,7 @@ from hep.core import _task, executors, mandate, timers
 from hep.errors import HepError
 
 PHOTO_LIMIT = 12
+DISPATCHER_ACTOR = "диспетчер"       # действие диспетчера в истории для агента (R61)
 _EXECUTOR_ID = re.compile(r"tg[0-9]+")
 
 _WAIT = "ждите через get_task (wait_seconds до 55)"
@@ -53,12 +55,30 @@ def _strip_paths(value):
     return value
 
 
+def _dispatcher_step(entry: dict, previous: dict | None) -> bool:
+    """Переход, который делает только диспетчер: одобрение (pending → offered), отклонение (rejected),
+    решение спора (disputed → settled | refunded)."""
+    state = entry.get("state")
+    before = (previous or {}).get("state")
+    return (state in ("rejected", "refunded") or (state == "offered" and before == "pending")
+            or (state == "settled" and before == "disputed"))
+
+
 def _history(conn, task: dict) -> list[dict]:
+    """История для агента. Сырой `tg<id>` пишут только действия диспетчера (одобрение, отклонение, решение
+    спора) — их агент видит как «диспетчер» (R61), не псевдонимом исполнителя; в базе id остаётся (R56).
+    Признак — сам переход, а не `HEP_DISPATCHERS`: вид не зависит от настроек на момент чтения.
+    Остальные `tg<id>` (старые записи действий исполнителя) — псевдоним."""
     out = []
+    previous = None
     for entry in task.get("history") or []:
         actor = entry.get("actor")
         if isinstance(actor, str) and _EXECUTOR_ID.fullmatch(actor):
-            actor = _alias(conn, actor) or "исполнитель"
+            if _dispatcher_step(entry, previous):
+                actor = DISPATCHER_ACTOR
+            else:
+                actor = _alias(conn, actor) or "исполнитель"
+        previous = entry
         out.append({"state": entry.get("state"), "at": entry.get("at"), "actor": actor,
                     "note": entry.get("note", "")})
     return out
@@ -190,14 +210,15 @@ def list_tasks(conn, *, agent_id, mandate_id=None, state=None, template=None, li
         return [_compact(conn, _task.load(conn, task_id)) for task_id in ids]
 
 
-def _draft_to_dispatcher(task: dict, is_draft: bool) -> bool:
-    """Черновик, адресованный диспетчеру (`route_to` — диспетчер): взявший одобряет его (telegram-bot.md)."""
+def _draft_to_dispatcher(conn, task: dict, is_draft: bool) -> bool:
+    """Черновик, адресованный диспетчеру (`route_to` — диспетчер, R58: тот же признак, что у `create`):
+    взявший одобряет его (telegram-bot.md)."""
     route_to = task.get("route_to")
     if not is_draft or not route_to:
         return False
     from hep.config import load_config           # без cfg функции вида читают HEP_* из окружения
 
-    return executors.handle_is_dispatcher(route_to, load_config())
+    return executors.route_is_dispatcher(conn, route_to, load_config())
 
 
 def view_for_executor(conn, task: dict) -> dict:
@@ -220,7 +241,7 @@ def view_for_executor(conn, task: dict) -> dict:
         "created_at": task["created_at"], "deadline_at": task["deadline_at"], "work_by": task["work_by"],
         "accept_by": task.get("accept_by"), "complete_by": task.get("complete_by"),
         "review_by": task.get("review_by"),
-        "is_draft": is_draft, "draft_to_dispatcher": _draft_to_dispatcher(task, is_draft),
+        "is_draft": is_draft, "draft_to_dispatcher": _draft_to_dispatcher(conn, task, is_draft),
         "redo_comment": extra.get("last_comment") if task.get("redo_count") else None,
         "executor_alias": _alias(conn, task.get("executor_id")),
     }

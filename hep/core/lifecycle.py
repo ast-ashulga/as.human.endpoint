@@ -133,8 +133,8 @@ def submit(conn, *, executor_id, task_id, result, cfg=None) -> dict:
 
 def hide(conn, *, executor_id, task_id) -> dict:
     """«Скрыть» предложение (только `offered`, иначе `task_unavailable`). Адресат адресной задачи →
-    `expire` («отказался адресат»): предложить её больше некому; любой другой — добавляется в `excluded`
-    (без дублей), задача ему больше не предлагается. Возвращает {task_id, state}."""
+    `expire` («отказался адресат», без рассылки — R59): предложить её больше некому; любой другой —
+    добавляется в `excluded` (без дублей), задача ему больше не предлагается. Возвращает {task_id, state}."""
     with store.tx(conn):
         timers.apply_due(conn, task_id)
         task = _task.load(conn, task_id)
@@ -142,7 +142,8 @@ def hide(conn, *, executor_id, task_id) -> dict:
             raise _unavailable(task_id)
         executor = executors.get_executor(conn, executor_id) or {"id": executor_id}
         if task.get("route_to") and executors.handle_matches(executor, task["route_to"]):
-            expire(conn, task, "отказался адресат")
+            # адресат уже получил «Скрыто»: «срок вышел» ему не нужен, другим задачу не предлагали (R59)
+            expire(conn, task, "отказался адресат", recipients=[])
         elif executor_id not in (task.get("excluded") or []):
             task["excluded"] = [*(task.get("excluded") or []), executor_id]
             _task.save(conn, task)
@@ -225,7 +226,8 @@ def _record_abort(conn, task: dict, reason: str) -> None:
 
 def _after_abort(conn, task: dict, cfg) -> str:
     """Первое подходящее правило отказа (protocol.md): 1) результат уже сдавался → `submitted` с прежним
-    результатом, доработок больше нет, `review_by` заново → 'returned'; 2) адресная → `expired` → 'closed';
+    результатом, доработок больше нет, `review_by` заново → 'returned'; 2) адресная или `work_by` уже прошёл
+    (R60: переназначать некуда — новый `accept_by` был бы в прошлом) → `expired` → 'closed';
     3) иначе `requeue` → 'requeued' (или 'closed', если переназначения исчерпаны и задача закрыта)."""
     executor = executors.get_executor(conn, task["executor_id"]) or {}
     if task.get("ever_submitted"):
@@ -236,10 +238,13 @@ def _after_abort(conn, task: dict, cfg) -> str:
         _task.transition(conn, task, "submitted", actor=_actor(executor),
                          note="отказ во время доработки: прежний результат", expect="accepted")
         return "returned"
-    if task.get("route_to"):
+    work_over = clock.now() >= clock.parse_iso(task["work_by"])
+    if task.get("route_to") or work_over:
         task["executor_id"] = None
         task["complete_by"] = None
-        expire(conn, task, "отказался адресат", recipients=[])   # задачу брали (R46)
+        # задачу брали: исполнитель уже знает (ответ на abort или task.timeout) — без рассылки (R46)
+        expire(conn, task, "отказался адресат" if task.get("route_to") else "срок выполнения вышел",
+               recipients=[])
         return "closed"
     requeue(conn, task, cfg)
     return "requeued" if task["state"] == "offered" else "closed"

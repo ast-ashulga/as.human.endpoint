@@ -510,3 +510,54 @@ def test_lenient_cfg_replace_dataclass(env):
     lenient_cfg = dataclasses.replace(cfg, geo_lenient=True)
     r = human(conn, agent_id=AGENT, template=WALK, input=walk_input(), idempotency_key="k1", cfg=lenient_cfg)
     assert load(conn, r["task_id"])["terms"]["lenient"] is True
+
+
+# ------------------------------------------------------------------------------ T27
+
+def test_inline_to_dispatcher_by_id_offered_r58(env):
+    """R58: HEP_DISPATCHERS=disp (ник), route_to='tg1' — тот же человек: сразу offered, без pending."""
+    cfg, conn = env
+    r = call(env, route_to="tg1", idempotency_key="k1")
+    assert r["state"] == "offered"
+    assert DISP_NOTICE in r["notices"]
+    assert deliveries(conn, "task.pending") == []
+
+
+def test_inline_to_dispatcher_by_username_when_config_has_id_r58(env):
+    cfg, conn = env
+    by_id = dataclasses.replace(cfg, dispatchers=("tg1",))
+    r = call(env, route_to="@disp", idempotency_key="k1", cfg=by_id)
+    assert r["state"] == "offered" and DISP_NOTICE in r["notices"]
+
+
+def test_inline_without_drafts_right_is_drafts_denied_before_resolve(env):
+    """Описание на месте без права на черновики → drafts_denied раньше разбора описания (иначе агент
+    получил бы bad_template/template_rejected за то, что ему всё равно нельзя)."""
+    cfg, conn = env
+    patch_mandate(conn, allow_drafts=False)
+    before = snapshot(conn)
+    for broken in ({"title": "Без слотов", "brief": "Пусто."}, dict(simple_inline(), title=5)):
+        with pytest.raises(HepError) as e:
+            call(env, template=broken, input=None, idempotency_key=None)
+        assert err(e) == "drafts_denied", broken
+    assert snapshot(conn) == before
+
+
+@pytest.mark.parametrize("route_to", ["vasya", "123", "@", "@ва-ся", "tg12a", "TG12", " @u2", "@u2 ", "tg١٢",
+                                      "user@host", "tg"])
+def test_route_to_bad_format_bad_input_in_envelope(env, route_to):
+    """route_to — только `@username` или `tg<цифры>`; иначе bad_input в конверте (раньше мандата)."""
+    cfg, conn = env
+    patch_mandate(conn, status="revoked")
+    with pytest.raises(HepError) as e:
+        call(env, route_to=route_to)
+    assert err(e) == "bad_input"
+    assert "route_to" in e.value.message
+
+
+def test_route_to_good_formats_pass_envelope(env):
+    cfg, conn = env
+    executors.register_executor(conn, chat_id=7, username="vasya_99", name="Вася")
+    for i, route_to in enumerate(("@vasya_99", "tg7", "@Vasya_99")):
+        r = call(env, template=WALK, input=walk_input(), route_to=route_to, idempotency_key=f"k{i}")
+        assert r["state"] == "offered" and r["terms"]["offered_to"] == route_to

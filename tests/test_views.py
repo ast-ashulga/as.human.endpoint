@@ -276,3 +276,47 @@ def test_task_photos_max_12(db):
     assert "/m/more.jpg" in map(str, paths) and "/m/nopath" not in map(str, paths)
     assert views.task_photos(conn, mk(conn, cfg)["id"]) == []
     assert views.task_photos(conn, "tsk_net") == []
+
+
+# ---------------------------------------------------------------------------------------------- T27
+
+def _draft(conn):
+    return make_draft(conn, inline={
+        "title": "Проверить вывеску", "brief": "Сфотографируйте вывеску кафе",
+        "slots": [{"name": "photo", "type": "photo", "prompt": "Фото вывески", "min": 1, "max": 1}]})
+
+
+def test_draft_to_dispatcher_by_id_when_config_has_username_r58(db):
+    """R58: HEP_DISPATCHERS=disp (ник), route_to='tg1' (идентификатор того же человека) — диспетчер."""
+    cfg, conn = db
+    draft = _draft(conn)
+    v = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="tg1")["id"])
+    assert v["draft_to_dispatcher"] is True
+
+
+def test_draft_to_dispatcher_by_username_when_config_has_id_r58(db, monkeypatch):
+    cfg, conn = db
+    monkeypatch.setenv("HEP_DISPATCHERS", "tg1")
+    draft = _draft(conn)
+    v = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@disp")["id"])
+    assert v["draft_to_dispatcher"] is True
+    executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    other = views.executor_view(conn, mk(conn, cfg, ref=draft["ref"], route_to="@eve")["id"])
+    assert other["draft_to_dispatcher"] is False
+
+
+def test_history_shows_dispatcher_actions_as_dispatcher_r61(db):
+    """R61: одобрение и отклонение диспетчером (сырой tg<id> в истории) агент видит как «диспетчер»;
+    действия исполнителя, записанные идентификатором, — по-прежнему псевдонимом."""
+    cfg, conn = db
+    ex = executors.register_executor(conn, chat_id=2, username="eve", name="Ева")
+    at = "2026-11-13T09:00:00+00:00"
+    approved = mk(conn, cfg, state="accepted", executor_id="tg2", history=[
+        {"state": "pending", "at": at, "actor": AGENT, "note": ""},
+        {"state": "offered", "at": at, "actor": "tg1", "note": "одобрено диспетчером"},
+        {"state": "accepted", "at": at, "actor": "tg2", "note": ""}])
+    assert [h["actor"] for h in view(conn, approved["id"])["history"]] == [AGENT, "диспетчер", ex["alias"]]
+    rejected = mk(conn, cfg, state="rejected", history=[
+        {"state": "pending", "at": at, "actor": AGENT, "note": ""},
+        {"state": "rejected", "at": at, "actor": "tg1", "note": "не годится"}])
+    assert [h["actor"] for h in view(conn, rejected["id"])["history"]] == [AGENT, "диспетчер"]
