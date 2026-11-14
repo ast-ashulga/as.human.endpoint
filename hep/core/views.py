@@ -2,24 +2,27 @@
 
 Вид для агента — `docs/agent-interface.md#задача-в-ответе`. Агент не видит: `executor_id`, `chat_id`,
 ник исполнителя, пути к файлам (`path` у фото). Исполнитель в виде — псевдоним; в истории вместо
-идентификатора исполнителя тоже псевдоним, действия диспетчера — «диспетчер» (R61). `result` и `evidence` —
+идентификатора исполнителя тоже псевдоним, действия диспетчера — `dispatcher` (R61, R77). `result` и `evidence` —
 только после первой сдачи.
 Чужая и несуществующая задача для агента одинаково `task_not_found`.
 """
 import re
 from pathlib import Path
 
-from hep import store, templates
+from hep import haatpay, store, templates
 from hep.core import _task, executors, mandate, timers
 from hep.errors import HepError
 
 PHOTO_LIMIT = 12
-DISPATCHER_ACTOR = "диспетчер"       # действие диспетчера в истории для агента (R61)
+DISPATCHER_ACTOR = "dispatcher"      # действие диспетчера в истории для агента (R61; латиницей — R77)
+WALLET_ROWS = 5                      # сколько последних движений кошелька отдаёт wallet_view (как /wallet)
+_HOLD_STATES = ("accepted", "submitted", "disputed")    # задачи, по которым выплата ещё ожидается (R78)
 _EXECUTOR_ID = re.compile(r"tg[0-9]+")
 
 _WAIT = "ждите через get_task (wait_seconds до 55)"
 _REVIEW = "проверьте result (фото — get_task с include_photos: true) и вызовите review_task: "
 _DONE = "задача завершена"
+_AFTER_ABORT = "исполнитель отказался (причина в aborts): ждите другого исполнителя или отмените cancel_task"
 _NEXT = {
     "pending": "ждите одобрения диспетчером через get_task (wait_seconds до 55)",
     "offered": _WAIT,
@@ -40,6 +43,11 @@ def template_of(conn, task: dict) -> dict:
     if record is None:
         raise HepError("template_not_found", "Шаблон задачи не найден", {"ref": task["template_ref"]})
     return record
+
+
+def task_title(task: dict, content: dict) -> str:
+    """Название задачи (R69): `rendered.title`; у задач, созданных до него, — `title` шаблона."""
+    return (task.get("rendered") or {}).get("title") or content.get("title") or ""
 
 
 def _alias(conn, executor_id):
@@ -93,17 +101,26 @@ def next_hint(task: dict, redo_limit: int) -> str:
                           else "accept, redo (только если результат неполный) или dispute")
     if state == "disputed":
         return f"спор решает диспетчер до {task.get('deadline_at')}"
+    if state == "offered" and task.get("aborts"):
+        # R73: в offered с записью в aborts задача попадает только через requeue после отказа (abort/timeout)
+        # взявшего — отказ случился после последнего предложения (pending → offered — до любого взятия)
+        return _AFTER_ABORT
     return _NEXT.get(state, "")
 
 
 def terms_view(task: dict) -> dict:
-    """Фактические условия задачи (блок `terms` ответа `human`)."""
+    """Фактические условия задачи (блок `terms` ответа `human`). `near` — действующий радиус места по слотам
+    `{слот: radius_m}` из отрендеренного `near` (R71); ключа нет, если слотов с `near` нет."""
     terms = task.get("terms") or {}
-    return {
+    out = {
         "reward": task["reward"], "net_to_executor": terms.get("net_to_executor"),
         "risk": terms.get("risk"), "evidence": terms.get("evidence"), "offered_to": terms.get("offered_to"),
         "accept_by": task.get("accept_by"), "deadline_at": task.get("deadline_at"),
     }
+    near = (task.get("rendered") or {}).get("near") or {}
+    if near:
+        out["near"] = {slot: (spec or {}).get("radius_m") for slot, spec in near.items()}
+    return out
 
 
 def agent_view(conn, task: dict) -> dict:
@@ -116,6 +133,7 @@ def agent_view(conn, task: dict) -> dict:
     view = {
         "task_id": task["id"],
         "template": {"ref": record["ref"], "status": record["status"]},
+        "title": task_title(task, content),
         "state": task["state"],
         "terminal": task["state"] in _task.TERMINAL,
         "reward": task["reward"],
@@ -223,16 +241,18 @@ def _draft_to_dispatcher(conn, task: dict, is_draft: bool) -> bool:
 
 def view_for_executor(conn, task: dict) -> dict:
     """executor_view по уже загруженной (в этой же транзакции) задаче. Только добавляет поля к виду
-    этапа 1 (R29): `is_draft`, `draft_to_dispatcher`, `redo_comment`, `executor_alias`."""
+    этапа 1 (R29): `is_draft`, `draft_to_dispatcher`, `redo_comment`, `executor_alias`; `is_routed` (R78);
+    `previous_result` — прежний результат, пока задача `accepted` после `redo` (R75; иначе ключа нет).
+    `title` — название задачи (R69)."""
     record = template_of(conn, task)
     content = record["content"]
     terms = task.get("terms") or {}
     mandate_doc = store.doc_get(conn, "mandate", task["mandate_id"]) or {}
     is_draft = record["status"] == "draft"
     extra = task.get("extra") or {}
-    return {
+    view = {
         "task_id": task["id"], "state": task["state"], "template_ref": record["ref"],
-        "title": content.get("title"), "brief": (task.get("rendered") or {}).get("brief", ""),
+        "title": task_title(task, content), "brief": (task.get("rendered") or {}).get("brief", ""),
         "slots": content.get("slots", []), "rendered": task.get("rendered") or {},
         "reward": task["reward"], "net": terms.get("net_to_executor"),
         "principal_name": (mandate_doc.get("principal") or {}).get("name"),
@@ -244,7 +264,11 @@ def view_for_executor(conn, task: dict) -> dict:
         "is_draft": is_draft, "draft_to_dispatcher": _draft_to_dispatcher(conn, task, is_draft),
         "redo_comment": extra.get("last_comment") if task.get("redo_count") else None,
         "executor_alias": _alias(conn, task.get("executor_id")),
+        "is_routed": bool(task.get("route_to")),
     }
+    if task["state"] == "accepted" and task.get("redo_count"):
+        view["previous_result"] = task.get("result")
+    return view
 
 
 def executor_view(conn, task_id) -> dict:
@@ -255,6 +279,42 @@ def executor_view(conn, task_id) -> dict:
         if task is None:
             raise HepError("task_not_found", "Задача не найдена", {"task_id": task_id})
         return view_for_executor(conn, task)
+
+
+def _deal_of_txn(conn, txn: str) -> str | None:
+    """Сделка проводки: у выплаты — `deal.id` документа выплаты; у эмиссии и прочего — None."""
+    payout = store.doc_get(conn, "payout", txn) if isinstance(txn, str) else None
+    deal = (payout or {}).get("deal") or {}
+    return deal.get("id") if isinstance(deal.get("id"), str) else None
+
+
+def _title_by_deal(conn, deal_id: str | None) -> str | None:
+    if deal_id is None:
+        return None
+    row = conn.execute("SELECT id FROM task WHERE deal_id = ?", (deal_id,)).fetchone()
+    task = _task.load(conn, row["id"]) if row else None
+    if task is None:
+        return None
+    return task_title(task, template_of(conn, task)["content"]) or None
+
+
+def wallet_view(conn, executor_id) -> dict:
+    """Кошелёк исполнителя для бота (R78): `{balance, pending, movements: [{amount, title, memo, at}]}`.
+    Движения — последние `WALLET_ROWS` ног счёта `executor:<id>`, новые сверху (`haatpay.history`, только
+    чтение); `title` — название задачи по сделке выплаты (у эмиссии и прочего — None). `pending` — сумма
+    `terms.net_to_executor` задач исполнителя в `accepted | submitted | disputed`. Без авторизации (как
+    `executor_view`, R19)."""
+    account = f"executor:{executor_id}"
+    with store.tx(conn):
+        movements = [{"amount": row["amount"], "title": _title_by_deal(conn, _deal_of_txn(conn, row["txn"])),
+                      "memo": row["memo"], "at": row["created_at"]}
+                     for row in haatpay.history(conn, account, WALLET_ROWS)]
+        marks = ", ".join("?" for _ in _HOLD_STATES)
+        ids = [r["id"] for r in conn.execute(
+            f"SELECT id FROM task WHERE executor_id = ? AND state IN ({marks})", (executor_id, *_HOLD_STATES))]
+        pending = sum(int(((_task.load(conn, i) or {}).get("terms") or {}).get("net_to_executor") or 0)
+                      for i in ids)
+        return {"balance": haatpay.balance(conn, account), "pending": pending, "movements": movements}
 
 
 def task_photos(conn, task_id) -> list[Path]:

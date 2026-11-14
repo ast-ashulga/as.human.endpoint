@@ -447,3 +447,32 @@ def test_resolve_latest_all_blocked_for_owner(conn, walk):
         templates.resolve(conn, "hep.demo/walk", "demo")
     assert ei.value.code == "template_blocked"
 
+
+
+# --- T36: task_title (R69, R70), радиус walk (R71) ---------------------------
+
+def test_starters_task_title_r70():
+    titles = {name: load_yaml(f"{name}.yaml").get("task_title") for name in ("walk", "ui_test", "review_merge")}
+    assert titles == {"walk": "Прогулка: {place.name}", "ui_test": "Проверка: {feature}", "review_merge": "{title}"}
+    for name in ("walk", "ui_test", "review_merge"):
+        assert load_yaml(f"{name}.yaml")["version"] == "0.0.1"      # R70: правка на месте
+
+
+def test_task_title_schema_full_and_inline(walk):
+    templates.validate_content(walk)
+    no_title = {k: v for k, v in walk.items() if k != "task_title"}
+    templates.validate_content(no_title)                             # поле необязательное
+    for good in ("abc", "я" * 120):
+        templates.validate_content({**walk, "task_title": good})
+    for broken in ("ab", "я" * 121, 5):
+        assert bad({**walk, "task_title": broken}).details["path"] == "/task_title"
+    inline = {"title": "Оценка капучино", "brief": "Зайдите в кофейню и оцените капучино.",
+              "slots": [{"name": "t", "type": "text", "prompt": "Напишите вкус"}]}
+    templates.validate_content({**inline, "task_title": "Капучино: {cafe}"}, inline=True)
+    bad({**inline, "task_title": "ab"}, inline=True)
+
+
+def test_walk_checkin_radius_from_input_r71(walk):
+    near = next(s for s in walk["slots"] if s["name"] == "checkin")["near"]
+    assert near == {"from": "place", "strict": True}
+    assert walk["input_schema"]["properties"]["place"]["properties"]["radius_m"]["default"] == 1000

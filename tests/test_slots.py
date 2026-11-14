@@ -112,7 +112,8 @@ def test_items_from_missing_path_is_bad_input(ui_test):
 def test_near_from_input(walk):
     out = slots.render(walk, walk["example_input"])
     p = walk["example_input"]["place"]
-    assert out["near"]["checkin"] == {"lat": p["lat"], "lon": p["lon"], "radius_m": 1000, "strict": True}
+    # R71: у слота радиуса нет — действует радиус из input агента (1500 в example_input)
+    assert out["near"]["checkin"] == {"lat": p["lat"], "lon": p["lon"], "radius_m": p["radius_m"], "strict": True}
 
 
 def test_near_radius_from_input_and_strict_default():
@@ -132,6 +133,29 @@ def test_near_from_missing_is_bad_input(walk):
     with pytest.raises(HepError) as e:
         slots.render(walk, {})
     assert e.value.code == "bad_input"
+
+
+def test_render_task_title_from_template_r69(walk, ui_test, review_merge):
+    """R69: `task_title` рендерится той же подстановкой, что `brief`, в `rendered.title`."""
+    assert slots.render(walk, walk["example_input"])["title"] == "Прогулка: " + walk["example_input"]["place"]["name"]
+    ui_in = ui_test["example_input"]
+    assert slots.render(ui_test, ui_in)["title"] == "Проверка: " + ui_in["feature"]
+    rm_in = review_merge["example_input"]
+    assert slots.render(review_merge, rm_in)["title"] == rm_in["title"]
+
+
+def test_render_task_title_cleans_substitutions_r69():
+    tpl = {"title": "Шаблон", "task_title": "Место:  {place.name}  {missing}", "brief": "x", "slots": []}
+    out = slots.render(tpl, {"place": {"name": "Порт\u200b\x07 Батуми\nцентр"}})
+    assert out["title"] == "Место: Порт Батуми\nцентр"
+    long = slots.render({**tpl, "task_title": "{v}"}, {"v": "я" * 5000})["title"]
+    assert len(long) == slots.CLEAN_MAX_LEN
+
+
+def test_render_title_falls_back_to_template_title_r69(review_merge):
+    tpl = {k: v for k, v in review_merge.items() if k != "task_title"}
+    assert slots.render(tpl, tpl["example_input"])["title"] == review_merge["title"]
+    assert slots.render({"brief": "x", "slots": []}, {})["title"] == ""
 
 
 def test_render_without_near_or_items_gives_empty_maps(review_merge):
@@ -185,7 +209,7 @@ def test_location_strict_reject_and_lenient(walk):
     inp = copy.deepcopy(walk["example_input"])
     inp["place"]["radius_m"] = 1500
     tpl = copy.deepcopy(walk)
-    slot_of(tpl, "checkin")["near"].pop("radius_m")  # радиус берётся из input: 1,5 км
+    slot_of(tpl, "checkin")["near"].pop("radius_m", None)  # радиус берётся из input: 1,5 км (R71: в walk его и нет)
     rendered = slots.render(tpl, inp)
     slot = slot_of(tpl, "checkin")
     with pytest.raises(SlotError) as e:

@@ -4,12 +4,13 @@
 1 конверт → 2 мандат → 3 идемпотентность → 4 шаблон (ссылка: `templates.resolve`; описание:
 `allow_drafts` мандата, затем `drafts.resolve_inline` + та же проверка годности для новой задачи, R49) и
 маска/черновики мандата →
-5 input, подстановка, стоп-лист по отрендеренному тексту → 6 награда (черновик — коридор песочницы),
+5 input (с `default` из `input_schema`, R71), подстановка, стоп-лист по отрендеренному тексту и названию (R69) → 6 награда (черновик — коридор песочницы),
 риск черновика, адресат (`not_eligible`), `parent_task` → 7 бюджет мандата → 8 оплата в сделку →
 9 задача `pending` (первая задача непроверенного черновика, не адресованная диспетчеру) или `offered`,
 резерв мандата, события. Шаги 2–9 — одна транзакция: при любой ошибке не остаётся ни черновика, ни
 сделки, ни задачи, ни резерва, ни события. О шаблонах и исполнителях до проверки мандата ничего не сообщается.
 """
+import copy
 import re
 import uuid
 
@@ -62,6 +63,26 @@ def _input_error(err) -> HepError:
     else:
         message = f"Поле «{'/'.join(map(str, path)) or 'input'}»: {err.message}"
     return HepError("bad_input", message, {"path": "/" + "/".join(str(p) for p in path), "schema": fragment})
+
+
+def _fill_defaults(schema, value):
+    """Копия `value` со значениями `default` из схемы (R71): рекурсивно по `properties` объектов, только для
+    отсутствующих ключей; в объект, которого агент не передал, ничего не добавляется. Переданное агентом
+    (в том числе `null`) не перетирается, `value` не меняется."""
+    if not isinstance(value, dict) or not isinstance(schema, dict):
+        return copy.deepcopy(value)
+    out = copy.deepcopy(value)
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return out
+    for key, sub in props.items():
+        if not isinstance(sub, dict):
+            continue
+        if key in out:
+            out[key] = _fill_defaults(sub, out[key])
+        elif "default" in sub:
+            out[key] = copy.deepcopy(sub["default"])
+    return out
 
 
 def _validate_input(content: dict, input: dict) -> None:
@@ -154,9 +175,11 @@ def human(conn, *, agent_id, template, input=None, reward=None, route_to=None, p
         content = record["content"]
         assessed = record["assessed"]
 
-        _validate_input(content, input)                                              # шаг 5
+        input = _fill_defaults(content.get("input_schema"), input)                   # шаг 5 (R71)
+        _validate_input(content, input)
         rendered = slots.render(content, input)
         moderation.check_rendered(rendered)
+        moderation.check_rendered({"brief": rendered["title"]})                      # название задачи (R69)
 
         price = _reward(content, reward, is_draft=is_draft, cfg=cfg)                 # шаг 6
         if is_draft and assessed.get("risk") not in _DRAFT_RISKS:

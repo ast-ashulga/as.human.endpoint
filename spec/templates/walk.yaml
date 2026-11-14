@@ -4,6 +4,7 @@ hep: "0.0"
 id: hep.demo/walk
 version: 0.0.1
 title: Прогулка с фото и впечатлениями
+task_title: "Прогулка: {place.name}"
 description: >-
   Человек приходит в указанное место, отмечает геопозицию, делает фотографии и
   пишет впечатления своими словами. Вызывайте, когда нужен живой взгляд на место:
@@ -43,7 +44,7 @@ slots:
   - name: checkin
     type: location
     prompt: Вы на месте? Отправьте геопозицию кнопкой ниже.
-    near: {from: place, radius_m: 1000, strict: true}
+    near: {from: place, strict: true}   # радиус — из input агента, по умолчанию 1000 (R71)
   - name: photos
     type: photo
     prompt: Сделайте от 3 до 10 фото места. Когда хватит — нажмите «Готово».

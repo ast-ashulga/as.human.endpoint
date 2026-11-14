@@ -11,6 +11,7 @@
     "id": {"$ref": "#/$defs/template_id"},
     "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
     "title": {"type": "string", "minLength": 3, "maxLength": 80},
+    "task_title": {"$ref": "#/$defs/task_title"},
     "description": {"type": "string", "maxLength": 1000, "description": "Для агента и каталога: когда использовать и когда нет. У черновика может отсутствовать; для verified обязательно и не короче 40 символов — проверяют /verify и загрузка стартовых шаблонов"},
     "tags": {"$ref": "#/$defs/tags"},
     "input_schema": {"$ref": "#/$defs/input_schema"},
@@ -140,6 +141,10 @@
          "then": {"anyOf": [{"required": ["items"]}, {"required": ["items_from"]}]}}
       ]
     },
+    "task_title": {
+      "type": "string", "minLength": 3, "maxLength": 120,
+      "description": "Название задачи с подстановками {путь} из input, как в brief (R69). Рендерится в rendered.title; без поля — title шаблона"
+    },
     "inline_template": {
       "title": "Описание шаблона на месте (human)",
       "description": "Риск, доказательность, навыки и статус назначает платформа: агент их не задаёт",
@@ -148,6 +153,7 @@
       "required": ["title", "brief", "slots"],
       "properties": {
         "title": {"type": "string", "minLength": 3, "maxLength": 80},
+        "task_title": {"$ref": "#/$defs/task_title"},
         "brief": {"$ref": "#/$defs/brief"},
         "slots": {"$ref": "#/$defs/slots"},
         "input_schema": {"$ref": "#/$defs/input_schema"},

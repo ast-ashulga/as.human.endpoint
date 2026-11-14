@@ -88,14 +88,15 @@ def _open_tasks(conn, states) -> list[dict]:
 # --- задачи -----------------------------------------------------------------------------------
 
 def list_pending(conn, *, dispatcher_id, cfg=None) -> list[dict]:
-    """Задачи в `pending` (ждут одобрения), по порядку создания: строка задачи + название шаблона, кто создал
-    шаблон, отрендеренное задание и условия."""
+    """Задачи в `pending` (ждут одобрения), по порядку создания: строка задачи + `title` — название задачи (R69),
+    `template_title` — название шаблона, кто создал шаблон, отрендеренное задание и условия."""
     with store.tx(conn):
         _require_dispatcher(conn, dispatcher_id, cfg)
         out = []
         for task in _open_tasks(conn, ("pending",)):
             record = views.template_of(conn, task)
-            out.append({**_task_row(task), "title": record["content"]["title"], "created_by": record["created_by"],
+            out.append({**_task_row(task), "title": views.task_title(task, record["content"]),
+                        "template_title": record["content"]["title"], "created_by": record["created_by"],
                         "rendered": task["rendered"], "terms": task["terms"]})
         return out
 

@@ -104,8 +104,10 @@ def _render_near(slot: dict, input: dict) -> dict:
 
 
 def render(template_content: dict, input: dict) -> dict:
-    """{brief, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
+    """{brief, title, items: {slot: [str…]}, near: {slot: {lat, lon, radius_m, strict}}}.
     {путь} в brief заменяется clean(str(значение)); отсутствующее необязательное поле → ''.
+    title — название задачи (R69): `task_title` шаблона с той же подстановкой и очисткой, что brief;
+    без `task_title` — `title` шаблона (через ту же функцию).
     Несколько пробелов подряд схлопываются. items берутся из items или get_path(input, items_from).
     near: из near.from (путь к {lat, lon, radius_m?}) или near.lat/lon; radius_m из near или из объекта;
     strict по умолчанию False. Нет items_from / near.from в input, нечисловые lat/lon/radius_m или strict без radius_m →
@@ -116,7 +118,9 @@ def render(template_content: dict, input: dict) -> dict:
             items[slot["name"]] = _render_items(slot, input)
         if slot.get("type") == "location" and slot.get("near"):
             near[slot["name"]] = _render_near(slot, input)
-    return {"brief": _subst(template_content.get("brief", ""), input), "items": items, "near": near}
+    title = template_content.get("task_title") or template_content.get("title") or ""
+    return {"brief": _subst(template_content.get("brief", ""), input), "title": _subst(title, input),
+            "items": items, "near": near}
 
 
 # --- when --------------------------------------------------------------------

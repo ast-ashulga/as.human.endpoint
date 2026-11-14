@@ -658,7 +658,7 @@ def test_executor_view_and_task_lists(env, cfg):
     tid = mk(conn, cfg, route_to=None)["task_id"]
     v = executor_view(conn, tid)
     assert v["task_id"] == tid and v["state"] == "offered"
-    assert v["title"] == "Финальное код-ревью и мерж MR"
+    assert v["title"] == "Повтор заказа из истории"          # T36: название задачи (R69), не шаблона
     assert v["brief"].startswith("Ревью и мерж: «Повтор заказа из истории»")
     assert [s["name"] for s in v["slots"]] == ["decision", "merge_url", "comments", "reason"]
     assert v["rendered"]["brief"] == v["brief"]
