@@ -4,10 +4,10 @@ title: Тесты этапа 5 — флаги выключены, стартов
 wave: 3
 stage: 5
 lane: tests
-status: todo
+status: in_progress
 model: haiku
 advisor: false
-owner: ""
+owner: haiku-impl
 depends_on: [T51, T50, T27, T48, T71, T72]
 files: [tests/test_ac_config.py]
 verify: pytest -q tests/test_ac_config.py

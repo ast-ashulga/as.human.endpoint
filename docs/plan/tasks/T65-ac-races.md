@@ -4,7 +4,7 @@ title: Приёмочные тесты №15–16 — гонки, перезап
 wave: 3
 stage: 3
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: true
 owner: sonnet-impl
