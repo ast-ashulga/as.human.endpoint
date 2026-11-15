@@ -4,10 +4,10 @@ title: Приёмочные тесты №8, №9, №13 — идемпотен�
 wave: 3
 stage: 2
 lane: tests
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T21, T22, T43, T46, T27, T48, T71, T72]
 files: [tests/test_ac_core.py]
 verify: pytest -q tests/test_ac_core.py
@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_core.py
 
 ## Цель
 
-Автотесты критериев №8, №9, №13 дословно по `docs/implementation-plan.md:168-169`, `:173`, на замороженных часах (`clock.freeze`, `clock.advance`).
+Автотесты критериев №8, №9, №13 дословно по `docs/implementation-plan.md:169-170`, `:174`, на замороженных часах (`clock.freeze`, `clock.advance`).
 
 ## Сценарии
 

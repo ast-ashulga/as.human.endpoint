@@ -4,10 +4,10 @@ title: Приёмочный тест №17 — MCP по stdio целиком
 wave: 3
 stage: 4
 lane: tests
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T50, T40, T21, T41, T27, T48, T71, T72]
 files: [tests/test_ac_mcp.py]
 verify: pytest -q tests/test_ac_mcp.py
@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_mcp.py
 
 ## Цель
 
-Критерий №17 дословно по `docs/implementation-plan.md:177`: агент — настоящий MCP-клиент по stdio (`tests/helpers.McpClient`), человек — бот на `FakeAdapter` с тем же `HEP_DATA`.
+Критерий №17 дословно по `docs/implementation-plan.md:178`: агент — настоящий MCP-клиент по stdio (`tests/helpers.McpClient`), человек — бот на `FakeAdapter` с тем же `HEP_DATA`.
 
 ## Сценарий `test_mcp_end_to_end`
 

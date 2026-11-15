@@ -4,10 +4,10 @@ title: Приёмочные тесты №1–2 — прогулка целик�
 wave: 3
 stage: 3
 lane: tests
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T21, T22, T40, T41, T46, T51, T26, T27, T48, T71, T72]
 files: [tests/test_ac_walk.py]
 verify: pytest -q tests/test_ac_walk.py
@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_walk.py
 
 ## Цель
 
-Автотесты критериев приёмки №1 и №2 — дословно по `docs/implementation-plan.md:161-162`, на `tests/helpers.py` (T13): ядро в процессе, бот на `FakeAdapter`.
+Автотесты критериев приёмки №1 и №2 — дословно по `docs/implementation-plan.md:162-163`, на `tests/helpers.py` (T13): ядро в процессе, бот на `FakeAdapter`.
 
 ## Сценарии
 

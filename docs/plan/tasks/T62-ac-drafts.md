@@ -4,10 +4,10 @@ title: Приёмочные тесты №5–7 — разовая задача,
 wave: 3
 stage: 4
 lane: tests
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T21, T30, T32, T33, T45, T50, T27, T48, T71, T72]
 files: [tests/test_ac_drafts.py]
 verify: pytest -q tests/test_ac_drafts.py
@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_drafts.py
 
 ## Цель
 
-Автотесты критериев №5, №6, №7 дословно по `docs/implementation-plan.md:165-167`. Действия диспетчера — только через бот (`BotHarness`), не прямым вызовом `dispatch`.
+Автотесты критериев №5, №6, №7 дословно по `docs/implementation-plan.md:166-168`. Действия диспетчера — только через бот (`BotHarness`), не прямым вызовом `dispatch`.
 
 ## Сценарии
 

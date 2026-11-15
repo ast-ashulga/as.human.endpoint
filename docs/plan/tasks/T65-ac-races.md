@@ -4,10 +4,10 @@ title: Приёмочные тесты №15–16 — гонки, перезап
 wave: 3
 stage: 3
 lane: tests
-status: todo
+status: done
 model: sonnet
 advisor: true
-owner: ""
+owner: sonnet-impl
 depends_on: [G1, T43, T46, T40, T41, T27, T48, T71, T72]
 files: [tests/test_ac_races.py]
 verify: pytest -q tests/test_ac_races.py
@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_races.py
 
 ## Цель
 
-Критерии №15 и №16 (`docs/implementation-plan.md:175-176`) — самые хрупкие места: настоящая конкуренция процессов за одну базу и поведение после простоя бота. Учесть журнал G1 (что вживую вело себя не так).
+Критерии №15 и №16 (`docs/implementation-plan.md:176-177`) — самые хрупкие места: настоящая конкуренция процессов за одну базу и поведение после простоя бота. Учесть журнал G1 (что вживую вело себя не так).
 
 ## Сценарии
 

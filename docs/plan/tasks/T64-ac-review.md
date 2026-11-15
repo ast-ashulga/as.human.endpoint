@@ -4,10 +4,10 @@ title: Приёмочные тесты №10–12 — отказ, приёмка
 wave: 3
 stage: 3
 lane: tests
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T22, T43, T44, T45, T46, T27, T48, T71, T72]
 files: [tests/test_ac_review.py]
 verify: pytest -q tests/test_ac_review.py
@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_review.py
 
 ## Цель
 
-Автотесты критериев №10, №11, №12 дословно по `docs/implementation-plan.md:170-172`, через бот на `FakeAdapter` и ядро.
+Автотесты критериев №10, №11, №12 дословно по `docs/implementation-plan.md:171-173`, через бот на `FakeAdapter` и ядро.
 
 ## Сценарии
 

@@ -89,7 +89,7 @@ CREATE INDEX IF NOT EXISTS ix_task_mandate  ON task (mandate_id, created_at);
 CREATE INDEX IF NOT EXISTS ix_task_executor ON task (executor_id, state);
 
 CREATE TABLE IF NOT EXISTS doc (
-  kind TEXT NOT NULL,   -- mandate, executor, dialog, deal, payment, payout, refund, receipt
+  kind TEXT NOT NULL,   -- mandate, executor, dialog, deal, payment, payout, refund, idem, cards
   id   TEXT NOT NULL,
   data TEXT NOT NULL,   -- JSON
   PRIMARY KEY (kind, id)
