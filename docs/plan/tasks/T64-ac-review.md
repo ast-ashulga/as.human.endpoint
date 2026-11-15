@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_review.py
 
 ## Цель
 
-Автотесты критериев №10, №11, №12 дословно по `docs/implementation-plan.md:170-172`, через бот на `FakeAdapter` и ядро.
+Автотесты критериев №10, №11, №12 дословно по `docs/implementation-plan.md:171-173`, через бот на `FakeAdapter` и ядро.
 
 ## Сценарии
 

@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_mcp.py
 
 ## Цель
 
-Критерий №17 дословно по `docs/implementation-plan.md:177`: агент — настоящий MCP-клиент по stdio (`tests/helpers.McpClient`), человек — бот на `FakeAdapter` с тем же `HEP_DATA`.
+Критерий №17 дословно по `docs/implementation-plan.md:178`: агент — настоящий MCP-клиент по stdio (`tests/helpers.McpClient`), человек — бот на `FakeAdapter` с тем же `HEP_DATA`.
 
 ## Сценарий `test_mcp_end_to_end`
 

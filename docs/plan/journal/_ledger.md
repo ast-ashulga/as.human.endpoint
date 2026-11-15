@@ -121,3 +121,6 @@
 - 2026-11-14  T56 ревью (opus): Approved, 4 Minor → R90a, fix round 1 (тот же исполнитель).
 - 2026-11-14  T56 fix 1 e1fe16a → повторное ревью (opus): Approved (4/4 R90a). Слит, done (1456 passed). Выдана T72 (документы R87–R90a).
 - 2026-11-14  T72 e069cf4 → ревью документов (sonnet): Approved; 3 формулировки поправлены оркестратором (R88-пометка, M-номера в R90, M1 в contracts). Слит, done. ВОЛНА ИСПРАВЛЕНИЙ ЗАВЕРШЕНА: T36–T39, T49, T52–T56, T71, T72 done; 1456 passed.
+- 2026-11-15  ВОЛНА 3. Владелец: «запускать только задачи без человека» (G2 — его). Порядок работы как в волне 2 (подтверждён): ветка `feat/wave3` от main 678f901; worktree `../hep-Txx` на `plan/Txx`; локальные коммиты без отдельного согласования; push нет; main не трогаем; до 4 исполнителей.
+- 2026-11-15  Preflight волны 3 (sonnet, `journal/_run/wave3/preflight.md`): ссылки на implementation-plan сдвинуты на +1 — исправлены в карточках T60–T67, T70, G2 и coverage.md; T67 — `load_config(env={}, dotenv=None)`; T70 — README/CLAUDE.md «кода нет», виды doc, `hep/core/views.py` в files:. → R91–R95; R93, R94 перенесены в contracts.md «Известные ограничения 0.0». У исполнителей-субагентов нет советника: T65 (advisor: true) — ревью opus с чек-листом гонок.
+- 2026-11-15  Выданы T65 sonnet, T62 sonnet, T61 sonnet, T60 sonnet (база — HEAD feat/wave3 после коммита board).

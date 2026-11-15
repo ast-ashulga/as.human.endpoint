@@ -15,7 +15,7 @@ verify: pytest -q tests/test_ac_core.py
 
 ## Цель
 
-Автотесты критериев №8, №9, №13 дословно по `docs/implementation-plan.md:168-169`, `:173`, на замороженных часах (`clock.freeze`, `clock.advance`).
+Автотесты критериев №8, №9, №13 дословно по `docs/implementation-plan.md:169-170`, `:174`, на замороженных часах (`clock.freeze`, `clock.advance`).
 
 ## Сценарии
 
