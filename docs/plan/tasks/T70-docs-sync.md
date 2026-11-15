@@ -4,10 +4,10 @@ title: Документы — синхронизация с кодом, README �
 wave: 3
 stage: 5
 lane: docs
-status: todo
+status: in_progress
 model: haiku
 advisor: false
-owner: ""
+owner: haiku-impl
 depends_on: [T50, T51, T45, T46, T29, T27, T48, T71, T72]
 files: [README.md, docs/implementation-plan.md, examples/cursor-mcp.json, examples/agent-playbook.md, .env.example, CLAUDE.md, hep/core/views.py]
 verify: python3 docs/plan/board.py --check

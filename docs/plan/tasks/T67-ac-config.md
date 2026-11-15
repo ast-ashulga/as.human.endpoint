@@ -4,7 +4,7 @@ title: Тесты этапа 5 — флаги выключены, стартов
 wave: 3
 stage: 5
 lane: tests
-status: in_progress
+status: done
 model: haiku
 advisor: false
 owner: haiku-impl

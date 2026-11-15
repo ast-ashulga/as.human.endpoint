@@ -4,7 +4,7 @@ title: Приёмочные тесты №10–12 — отказ, приёмка
 wave: 3
 stage: 3
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

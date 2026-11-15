@@ -4,7 +4,7 @@ title: Приёмочный тест №17 — MCP по stdio целиком
 wave: 3
 stage: 4
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

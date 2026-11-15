@@ -4,7 +4,7 @@ title: Приёмочные тесты №8, №9, №13 — идемпотен�
 wave: 3
 stage: 2
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
