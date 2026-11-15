@@ -84,7 +84,7 @@ Claude Code / Cursor ──MCP──────▶ MCP-сервер HEP ─┐
 2. [examples.md](docs/examples.md) — как модель проживает три примера.
 3. [agent-interface.md](docs/agent-interface.md), [telegram-bot.md](docs/telegram-bot.md), [haatpay.md](docs/haatpay.md) — детали трёх сторон.
 4. [implementation-plan.md](docs/implementation-plan.md) — таблица «Решения на ревью»: что уже принято и что ещё ждёт решения.
-5. [plan/README.md](docs/plan/README.md) — как реализация раскладывается на задачи для параллельной работы агентов .
+5. [plan/README.md](docs/plan/README.md) — как реализация раскладывается на задачи для параллельной работы агентов.
 
 ## Связь с предыдущими материалами
 
