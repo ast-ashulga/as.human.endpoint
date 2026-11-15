@@ -6,7 +6,29 @@ Human Endpoint (Human as a Tool, HaaT) lets AI agents call a human for tasks tha
 
 **/humanendpoint** — нулевой прототип HaaT. ИИ-агент вызывает человека, когда сам не может: побывать на месте, посмотреть глазами, проверить руками, принять решение и отвечать за него.
 
-> **Статус: спецификация на ревью.** Кода в репозитории пока нет. Документы ниже описывают, что и как строится в прототипе 0.0. Реализация начнётся после ревью.
+> **Статус: прототип 0.0.** Код есть: ядро, MCP-сервер, консоль, бот и тесты (`pytest -q`). Документы ниже описывают построенное.
+
+## Запуск
+
+Нужен Python 3.10+. Команды выполняются из корня репозитория.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env        # затем задать HEP_TG_TOKEN и HEP_DISPATCHERS; все флаги по умолчанию выключены
+.venv/bin/python -m hep.cli init            # база и стартовые шаблоны; повтор ничего не меняет
+.venv/bin/python -m hep.cli bot             # бот Telegram, отдельный терминал; нужен HEP_TG_TOKEN
+.venv/bin/python -m pytest -q               # тесты
+```
+
+Подключение MCP-сервера к агенту (сервер запускается клиентом по stdio, база общая с ботом):
+
+- **Claude Code**: `claude mcp add humanendpoint -s user -e PYTHONPATH=<репозиторий> -- <репозиторий>/.venv/bin/python -m hep.mcp_server`
+- **Cursor**: секция `mcpServers.humanendpoint` в `~/.cursor/mcp.json` по образцу [examples/cursor-mcp.json](examples/cursor-mcp.json); путь к репозиторию подставить абсолютный.
+
+`PYTHONPATH` обязателен: без него сервер не найдёт пакет `hep`, если клиент запускает его из другого проекта. Переменные сервера и другие клиенты — в [docs/agent-interface.md](docs/agent-interface.md#подключение). Плейбук для агента — [examples/agent-playbook.md](examples/agent-playbook.md).
+
+Для разработчиков: план работ, карточки задач и доска — в [docs/plan/README.md](docs/plan/README.md); проверка доски — `python3 docs/plan/board.py --check`.
 
 ## Протокол в одной строке
 
@@ -56,13 +78,13 @@ Claude Code / Cursor ──MCP──────▶ MCP-сервер HEP ─┐
 | [spec/templates/review_merge.yaml](spec/templates/review_merge.yaml) | `hep.dev/review_merge` — #0.1: финальное код-ревью и мерж MR |
 | [spec/examples/inline-template.yaml](spec/examples/inline-template.yaml) | Пример `human` с описанием задачи на месте |
 
-## Порядок чтения для ревью
+## Порядок чтения
 
 1. [protocol.md](docs/protocol.md) — модель целиком; остальное из неё следует.
 2. [examples.md](docs/examples.md) — как модель проживает три примера.
 3. [agent-interface.md](docs/agent-interface.md), [telegram-bot.md](docs/telegram-bot.md), [haatpay.md](docs/haatpay.md) — детали трёх сторон.
 4. [implementation-plan.md](docs/implementation-plan.md) — таблица «Решения на ревью»: что уже принято и что ещё ждёт решения.
-5. [plan/README.md](docs/plan/README.md) — как реализация раскладывается на задачи для параллельной работы агентов (после ревью).
+5. [plan/README.md](docs/plan/README.md) — как реализация раскладывается на задачи для параллельной работы агентов .
 
 ## Связь с предыдущими материалами
 

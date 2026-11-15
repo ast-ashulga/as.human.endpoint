@@ -31,8 +31,8 @@ _NEXT = {
     "accepted": _WAIT,
     "settled": _DONE, "refunded": _DONE, "rejected": _DONE, "cancelled": _DONE, "expired": _DONE,
 }
-# `list_tasks`: верхняя граница `limit` (R27: 1..100). Пока CLI-заглушка T07 просит 200, граница 200;
-# T51 переводит CLI на 100, тогда здесь ставится 100 (см. journal/T26.md).
+# `list_tasks`: верхняя граница `limit` в ядре. Консоль (`hep/cli/commands/tasks.py`) просит 200;
+# агентский MCP-слой отдаёт 1..100 (`hep/mcp_tools/tasks.py`, R27, R52). Граница ядра — 200.
 LIST_LIMIT_MAX = 200
 # состояния, в которых результат уже сдавался хотя бы раз (конструкторы тестов не всегда ставят ever_submitted)
 _SUBMITTED_STATES = {"submitted", "disputed", "settled", "refunded"}
@@ -208,7 +208,7 @@ def _compact(conn, task: dict) -> dict:
 
 def list_tasks(conn, *, agent_id, mandate_id=None, state=None, template=None, limit=20) -> list[dict]:
     """Задачи мандата, новые сверху, краткий вид (R27). `state` — строка или список, `template` — id или ref,
-    `limit` — 1..100 (по умолчанию 20). Мандат — `load_owned` (R23)."""
+    `limit` — 1..LIST_LIMIT_MAX (по умолчанию 20; MCP-слой отдаёт агенту 1..100). Мандат — `load_owned` (R23)."""
     states = _states_filter(state)
     if template is not None and not isinstance(template, str):
         raise HepError("bad_input", "template — строка", {"template": repr(template)})
