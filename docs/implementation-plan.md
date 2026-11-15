@@ -61,8 +61,8 @@ _Что и как строится в нулевом прототипе. Чер�
 | --- | --- |
 | `template` | Общее для всех версий: `id`, `owner`, `created_by`, `parent` |
 | `template_version` | Одна версия: `id`, `version`, JSON содержимого, `content_hash` — не изменяются; `status`, `screened`, `blocked_reason`, `visibility`, `assessed`, `successor` — меняет только диспетчер |
-| `task` | Задачи с настоящими колонками: `id`, `state`, `mandate_id`, `template_ref`, `executor_id`, `route_to`, `parent_task`, `reward`, `deal_id`, `idempotency_key`, `created_at`, `deadline_at`, `work_by`, `accept_by`, `complete_by`, `review_by`, `redo_count`, `reassign_count`, `decided_by`; `input`, `result`, `history` — JSON |
-| `doc(kind, id, data)` | JSON-документы: `mandate`, `executor`, `dialog`, `deal`, `payment`, `payout`, `refund`, `receipt` |
+| `task` | Задачи с настоящими колонками: `id`, `state`, `mandate_id`, `template_ref`, `executor_id`, `route_to`, `parent_task`, `reward`, `deal_id`, `idempotency_key`, `created_at`, `deadline_at`, `work_by`, `accept_by`, `complete_by`, `review_by`, `redo_count`, `reassign_count`, `decided_by`; `input`, `result`, `history` — JSON. Сверх перечисленного: колонки `principal_id`, `agent_id`, `request_hash`, `offered_at`, `submitted_at`, `ever_submitted`, `updated_at`; JSON-колонки `rendered`, `terms`, `aborts`, `excluded`, `extra` |
+| `doc(kind, id, data)` | JSON-документы: `mandate`, `executor`, `dialog` (прогресс диалога исполнителя с ботом), `deal`, `payment`, `payout`, `refund`, `idem` (ключи идемпотентности ХаатПэй), `cards` (сообщения бота по задаче, для правки карточек; [plan/rulings.md](plan/rulings.md) R76, R83a) |
 | `entries` | Проводки ХаатПэй: `txn`, `account`, `amount` (целые хаатики), `memo` |
 | `events` | Исходящие события: `id`, `kind`, `task_id`, `data`, `created_at` |
 | `event_delivery` | Доставка события каждому получателю: `event_id`, `recipient`, `delivered_at`; ключ — пара `event_id, recipient` |
@@ -77,7 +77,7 @@ _Что и как строится в нулевом прототипе. Чер�
 
 Фото лежат файлами в `<HEP_DATA>/media/<task_id>/`. В задаче — путь и sha256; агенту путь не показывается.
 
-База по умолчанию — `data/` рядом с пакетом `hep`, то есть в корне репозитория, независимо от текущего каталога. Относительный `HEP_DATA` тоже считается от пакета. Каталог `data/` и файл `.env` в git не попадают.
+База по умолчанию — `data/` рядом с пакетом `hep`, то есть в корне репозитория, независимо от текущего каталога. Относительный `HEP_DATA` тоже считается от корня репозитория. Каталог `data/` и файл `.env` в git не попадают.
 
 ## Раскладка репозитория
 
@@ -91,19 +91,57 @@ as.human.endpoint/
 │   ├── templates/*.yaml        ← стартовые шаблоны: walk, ui_test, review_merge
 │   └── examples/               ← пример описания на месте
 ├── hep/
-│   ├── store.py                ← SQLite: таблицы, транзакции, события и доставка, время
-│   ├── templates.py            ← база шаблонов: загрузка, версии, статусы, дубли, каталог, стоп-лист
-│   ├── core.py                 ← human, задачи, переходы, сроки, мандат, проверки слотов, представления
-│   ├── haatpay.py              ← ХаатПэй
-│   ├── mcp_server.py           ← python -m hep.mcp_server
-│   ├── cli.py                  ← python -m hep.cli …
+│   ├── __init__.py
+│   ├── config.py            ← настройки из окружения и .env
+│   ├── errors.py            ← HepError и коды ошибок
+│   ├── clock.py             ← now(), ISO-время, длительности, заморозка часов в тестах
+│   ├── store.py             ← SQLite: DDL, соединение, транзакции, doc, события и доставка, id
+│   ├── slots.py             ← чистые функции: слоты, when, подстановка, гео, проверка значений
+│   ├── templates.py         ← база шаблонов: проверка содержимого, загрузка, ссылки, каталог, статистика
+│   ├── drafts.py            ← описание на месте → черновик: хэш, дубль, имя, оценка, песочница
+│   ├── moderation.py        ← стоп-лист и очистка подстановок
+│   ├── stoplist.txt         ← данные стоп-листа
+│   ├── haatpay.py           ← ХаатПэй
+│   ├── setup.py             ← init, seed_walks
+│   ├── core/
+│   │   ├── __init__.py      ← фасад: реэкспорт публичных функций (кроме dispatch)
+│   │   ├── _task.py         ← задача: загрузка, переход состояния, история, закрытие с деньгами
+│   │   ├── deadlines.py     ← чистая арифметика сроков
+│   │   ├── mandate.py       ← проверки мандата, ledger, get_mandate
+│   │   ├── create.py        ← human()
+│   │   ├── lifecycle.py     ← take, hide, abort, submit, cancel, переназначение, истечение
+│   │   ├── review.py        ← accept, redo, dispute, resolve, автоприёмка, выплата/возврат
+│   │   ├── timers.py        ← sweep и ленивые таймеры
+│   │   ├── events.py        ← emit и получатели
+│   │   ├── views.py         ← представления задачи, списка, мандата
+│   │   ├── executors.py     ← регистрация исполнителя, навыки, псевдоним, роли
+│   │   └── dispatch.py      ← действия диспетчера (импортирует только бот!)
+│   ├── mcp_server.py        ← python -m hep.mcp_server: Server, list_tools, call_tool
+│   ├── mcp_tools/
+│   │   ├── __init__.py      ← реестр TOOLS
+│   │   ├── common.py        ← ответы, ошибки, разбор template
+│   │   ├── human.py         ← human
+│   │   ├── tasks.py         ← get_task, list_tasks, review_task, cancel_task
+│   │   ├── templates.py     ← find_templates, get_template, add_template, fork_template
+│   │   └── mandate.py       ← get_mandate
+│   ├── cli/
+│   │   ├── __init__.py
+│   │   ├── __main__.py      ← python -m hep.cli: argparse, реестр команд
+│   │   └── commands/        ← по модулю на группу команд, у каждого register(subparsers)
 │   └── bot/
-│       ├── adapter.py          ← интерфейс чата, Telegram, фейк для тестов
-│       ├── executor.py         ← диалог исполнителя по слотам, отказ с причиной
-│       ├── principal.py        ← приёмка сданных результатов принципалом
-│       └── dispatcher.py       ← одобрение и блокировка черновиков, проверка шаблонов, навыки, споры
-├── tests/
-├── examples/                   ← пример mcp.json для Cursor, плейбук агента
+│       ├── __init__.py
+│       ├── __main__.py      ← python -m hep.bot (то же, что hep.cli bot)
+│       ├── adapter.py       ← протокол чата, входящие события, FakeAdapter
+│       ├── telegram.py      ← TelegramAdapter (urllib, long polling, разбор апдейтов)
+│       ├── app.py           ← цикл, маршрутизатор, контекст, ожидание текста
+│       ├── dialog.py        ← движок диалога по слотам
+│       ├── slot_ui/         ← по модулю на тип слота: text, url, choice, checklist, photo, location
+│       ├── executor.py      ← /start /help /tasks /my /wallet /abort, предложение, Взять/Скрыть
+│       ├── principal.py     ← приёмка принципалом, /review
+│       ├── dispatcher.py    ← команды и кнопки диспетчера
+│       └── notify.py        ← доставка событий и реестр рендереров
+├── tests/                      ← pytest: фейковый адаптер чата, MCP по stdio
+├── examples/                   ← mcp.json для Cursor, плейбук агента
 ├── requirements.txt
 └── .env.example
 ```
@@ -139,7 +177,7 @@ as.human.endpoint/
 | `HEP_GEO_LENIENT` | `0` | `1` — принимать геопозицию вне радиуса с пометкой; доказательность задачи понижается до L0. Только для отладки |
 | `HEP_TZ` | `Europe/Moscow` | Часовой пояс сроков в боте |
 | `HEP_DATA` | `data/` рядом с пакетом | Каталог базы |
-| `HEP_AGENT_ID` | — | Имя агента для MCP-сервера |
+| `HEP_AGENT_ID` | `mcp-agent` (MCP-сервер), `console` (консоль) | Имя агента для MCP-сервера и консоли |
 
 ## Этапы
 

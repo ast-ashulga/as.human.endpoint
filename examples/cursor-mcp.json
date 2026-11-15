@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "humanendpoint": {
+      "command": "<абсолютный путь к репозиторию>/.venv/bin/python",
+      "args": [
+        "-m",
+        "hep.mcp_server"
+      ],
+      "env": {
+        "HEP_AGENT_ID": "cursor",
+        "PYTHONPATH": "<абсолютный путь к репозиторию>"
+      }
+    }
+  }
+}
