@@ -4,10 +4,10 @@ title: Приёмочные тесты №10–12 — отказ, приёмка
 wave: 3
 stage: 3
 lane: tests
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T22, T43, T44, T45, T46, T27, T48, T71, T72]
 files: [tests/test_ac_review.py]
 verify: pytest -q tests/test_ac_review.py

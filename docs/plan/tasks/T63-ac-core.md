@@ -4,10 +4,10 @@ title: Приёмочные тесты №8, №9, №13 — идемпотен�
 wave: 3
 stage: 2
 lane: tests
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T21, T22, T43, T46, T27, T48, T71, T72]
 files: [tests/test_ac_core.py]
 verify: pytest -q tests/test_ac_core.py
