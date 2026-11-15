@@ -4,7 +4,7 @@ title: Документы — синхронизация с кодом, README �
 wave: 3
 stage: 5
 lane: docs
-status: in_progress
+status: done
 model: haiku
 advisor: false
 owner: haiku-impl
