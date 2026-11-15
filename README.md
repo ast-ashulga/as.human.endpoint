@@ -15,7 +15,7 @@ Human Endpoint (Human as a Tool, HaaT) lets AI agents call a human for tasks tha
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env        # затем задать HEP_TG_TOKEN и HEP_DISPATCHERS; все флаги по умолчанию выключены
+cp .env.example .env        # затем задать HEP_TG_TOKEN, HEP_DISPATCHERS и HEP_PRINCIPAL_TG — до init: принципал записывается в мандат при init; все флаги по умолчанию выключены
 .venv/bin/python -m hep.cli init            # база и стартовые шаблоны; повтор ничего не меняет
 .venv/bin/python -m hep.cli bot             # бот Telegram, отдельный терминал; нужен HEP_TG_TOKEN
 .venv/bin/python -m pytest -q               # тесты
