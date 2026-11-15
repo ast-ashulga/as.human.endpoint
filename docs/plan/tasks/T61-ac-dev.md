@@ -4,7 +4,7 @@ title: Приёмочные тесты №3–4 — проверка UI и ре�
 wave: 3
 stage: 3
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl
