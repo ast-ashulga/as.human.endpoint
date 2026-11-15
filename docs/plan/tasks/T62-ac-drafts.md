@@ -4,7 +4,7 @@ title: Приёмочные тесты №5–7 — разовая задача,
 wave: 3
 stage: 4
 lane: tests
-status: in_progress
+status: done
 model: sonnet
 advisor: false
 owner: sonnet-impl

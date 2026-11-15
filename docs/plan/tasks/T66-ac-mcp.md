@@ -4,10 +4,10 @@ title: Приёмочный тест №17 — MCP по stdio целиком
 wave: 3
 stage: 4
 lane: tests
-status: todo
+status: in_progress
 model: sonnet
 advisor: false
-owner: ""
+owner: sonnet-impl
 depends_on: [T50, T40, T21, T41, T27, T48, T71, T72]
 files: [tests/test_ac_mcp.py]
 verify: pytest -q tests/test_ac_mcp.py
