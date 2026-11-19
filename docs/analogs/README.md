@@ -2,7 +2,7 @@
 
 Здесь отслеживаются проекты, похожие на HEP: что они умеют, как меняются со временем и что из этого полезно нам. Это **не решения и не план**: рекомендация отсюда становится работой, только если её перенесли в [protocol.md](../protocol.md), в таблицу «Решения на ревью» [implementation-plan.md](../implementation-plan.md) или в идею из [ideas/](../ideas/README.md).
 
-Папка не участвует в цепочке источников истины (см. [../CLAUDE.md](../CLAUDE.md)). Сервисы без открытого репозитория (RentAHuman, renthuman.ru, humanendpoint.au) разобраны в [ideas/standards-reuse/research.md](../ideas/standards-reuse/research.md#сервисы-ии-нанимает-человека).
+Папка не участвует в цепочке источников истины (см. [../CLAUDE.md](../CLAUDE.md)). Сервисы без открытого репозитория (RentAHuman, renthuman.ru, humanendpoint.au, Human API) разобраны в [ideas/standards-reuse/research.md](../ideas/standards-reuse/research.md#сервисы-ии-нанимает-человека).
 
 ## Что где
 
