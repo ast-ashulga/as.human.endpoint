@@ -76,6 +76,6 @@
 | [ChrisLouiCanete/gotch-mcp-server](chrislouicanete--gotch-mcp-server.md) | Нанять человека | closed | 0 | 2026-04-18 | 2026-11-16 |
 | [herego-video/mcp](herego-video--mcp.md) | Нанять человека | closed | 0 | 2026-10-05 | 2026-11-16 |
 | [louissarvin/legwork](louissarvin--legwork.md) | Нанять человека | hackathon | 0 | 2026-03-21 | 2026-11-16 |
-| [BrightbeamAI/chap](brightbeamai--chap.md) | Протокол | active | 123 | 2026-11-13 | 2026-11-16 |
+| [BrightbeamAI/chap](brightbeamai--chap.md) | Протокол | active | 123 | 2026-11-19 | 2026-11-20 |
 | [h164-protocol/spec](h164-protocol--spec.md) | Протокол | spec-only | 3 | 2026-02-23 | 2026-11-16 |
 <!-- index:end -->
