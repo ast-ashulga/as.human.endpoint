@@ -18,7 +18,7 @@ def _print_json(obj) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m hep.cli", description="Консоль HEP 0.0")
+    parser = argparse.ArgumentParser(prog="python -m hep.cli", description="Консоль HEP 0.1")
     sub = parser.add_subparsers(dest="command", metavar="команда")
     sub.required = True
     for info in sorted(pkgutil.iter_modules(commands.__path__), key=lambda m: m.name):

@@ -4,7 +4,7 @@
 человек — бот на `FakeAdapter` с тем же `HEP_DATA` (`BotHarness`). Один сценарий идёт по критерию слово в слово:
 десять инструментов → `template` объектом и объектом в строке → `find_templates` → `human` по ссылке дважды →
 человек сдаёт три фото → `get_task` без картинок и с ними → `accept` (выплата 90) → повторный `accept`
-→ `list_tasks` → `add_template`.
+→ `list_tasks` → `add_template` (с 0.1 реализован: дубль описания возвращает существующий черновик).
 
 R91: тест вызывает `hep_env(monkeypatch, cfg)`; `.env` владельца не читается. R95(7), R95/№11: часы не заморожены —
 подпроцесс MCP живёт по настоящему времени.
@@ -142,9 +142,9 @@ def test_mcp_end_to_end(world, bot_harness):
         by_state = _ok(agent.call("list_tasks", state="settled"))["tasks"]
         assert [t["task_id"] for t in by_state] == [tid]
 
-        # --- 8. add_template → not_implemented ------------------------------------------------------------
-        data, _, is_error = agent.call("add_template", template=INLINE["template"])
-        assert is_error and data["error"] == "not_implemented"
+        # --- 8. add_template: то же описание, что уже ушло в human, — точный дубль (черновик не плодится) --------
+        data = _ok(agent.call("add_template", template=INLINE["template"]))
+        assert data["template"]["created"] is False and data["template"]["status"] == "draft" and data["similar"] == []
 
         stderr = agent.stderr
 

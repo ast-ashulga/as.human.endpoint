@@ -1,4 +1,4 @@
-"""T50: полный MCP-интерфейс агента — десять инструментов, get_task с ожиданием и фото, not_implemented.
+"""T50: полный MCP-интерфейс агента — десять инструментов, get_task с ожиданием и фото; add/fork — в tests/test_add_fork.py.
 Большинство проверок идут через `run_tool` (тот же путь, что у сервера: своё соединение, JSON-ответ);
 список инструментов, фото-картинки и ожидание — настоящим клиентом по stdio (`McpClient`).
 
@@ -110,14 +110,11 @@ def test_no_dispatcher_tools():
         assert not any(bad in n for n in names)
 
 
-def test_add_fork_not_implemented(ctx):
-    d = err(ctx, "add_template", "not_implemented", template={"title": "x"})
-    assert d["message"] == ("add_template в HEP 0.0 не реализован. Передайте описание задачи прямо в human — "
-                            "черновик создастся там.")
-    d = err(ctx, "fork_template", "not_implemented", ref=REF, changes={"title": "y"}, force=True, mandate_id="mnd_demo")
-    assert d["message"].startswith("fork_template в HEP 0.0 не реализован.")
-    err(ctx, "add_template", "not_implemented")                       # пустые аргументы — тоже not_implemented
-    err(ctx, "add_template", "bad_input", template={}, bogus=1)       # неизвестный аргумент важнее
+def test_add_fork_arguments_checked(ctx):
+    err(ctx, "add_template", "bad_input")                              # нет template
+    err(ctx, "add_template", "bad_input", template={}, bogus=1)       # неизвестный аргумент
+    err(ctx, "fork_template", "bad_input", ref=REF)                   # нет changes
+    err(ctx, "fork_template", "bad_input", ref=REF, changes={"title": "y"}, force="да")
 
 
 # ---------------------------------------------------------------- каталог

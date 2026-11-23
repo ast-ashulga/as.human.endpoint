@@ -64,7 +64,7 @@ Claude Code / Cursor ──MCP──────▶ MCP-сервер HEP ─┐
 | --- | --- |
 | `human` | Вызвать человека: создать задачу по шаблону или по описанию |
 | `find_templates`, `get_template` | Каталог шаблонов и полный шаблон |
-| `add_template`, `fork_template` | Добавить и доработать шаблон. В 0.0 отвечают `not_implemented` |
+| `add_template`, `fork_template` | Добавить черновик без задачи (похожие шаблоны — кандидатами) и доработать шаблон (форк). В 0.0 отвечали `not_implemented` |
 | `get_task`, `list_tasks`, `review_task`, `cancel_task` | Следить за задачей, принять результат, отменить |
 | `get_mandate` | Полномочия и остаток бюджета |
 

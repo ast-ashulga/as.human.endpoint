@@ -383,7 +383,8 @@ def add_mandate(conn, mandate_id, principal_id):
 
 def test_catalog(world, hb):
     """Критерий №7: find_templates {} → три стартовых с примером; чужой приватный черновик скрыт и по ссылке
-    template_not_found; add_template/fork_template → not_implemented; /template, /verify, /deprecate (через бот)."""
+    template_not_found; add_template/fork_template создают черновики (подробно — tests/test_add_fork.py);
+    /template, /verify, /deprecate (через бот)."""
     cfg, conn = world
     h = hb
     add_mandate(conn, "mnd_other", "other")
@@ -412,10 +413,6 @@ def test_catalog(world, hb):
         assert foreign["ref"] in {i["ref"] for i in theirs}
         assert next(i for i in theirs if i["ref"] == foreign["ref"])["own"] is True
         assert mcp_ok(mcp, "get_template", ref=foreign["ref"], mandate_id="mnd_other")["status"] == "draft"
-
-        # --- add_template и fork_template: not_implemented ---
-        mcp_err(mcp, "add_template", "not_implemented", template=simple_inline("Новый шаблон"))
-        mcp_err(mcp, "fork_template", "not_implemented", ref=WALK, changes={"title": "Прогулка по-новому"})
 
         # --- /template: «одобрен диспетчером: да/нет» ---
         plain = make_draft(conn, inline=simple_inline("Без описания"))
@@ -458,3 +455,12 @@ def test_catalog(world, hb):
         # а преемник рабочий: задача по нему создаётся
         walk = mcp_ok(mcp, "human", template=WALK, input=walk_input(), idempotency_key="ac7-successor")
         assert walk["state"] == "offered"
+
+        # --- add_template и fork_template: черновики без задачи (после проверок бота: событие template.created уходит диспетчеру); чужой приватный по-прежнему не найден ---
+        similar_found = mcp_ok(mcp, "add_template", template=simple_inline("Новый шаблон"))
+        assert similar_found["template"] is None and similar_found["similar"]      # похожих много — без force не создан
+        added = mcp_ok(mcp, "add_template", template=simple_inline("Новый шаблон"), force=True)["template"]
+        assert (added["status"], added["created"]) == ("draft", True)
+        forked = mcp_ok(mcp, "fork_template", ref=WALK, changes={"title": "Прогулка по-новому"})["template"]
+        assert forked["parent"] == WALK and forked["status"] == "draft"
+        mcp_err(mcp, "fork_template", "template_not_found", ref=foreign["ref"], changes={"title": "Подсмотрено"})

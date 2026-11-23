@@ -383,7 +383,7 @@ class Bot:
         if db.startswith(home + "/"):
             db = "~" + db[len(home):]
         logo = ["  ▀▀  ", "▀████▀", " ▄▀▀▄ "]                    # человек: голова, плечи, ноги
-        text = [paint("HEP 0.0", "1") + " Human Endpoint · " + bot_name,
+        text = [paint("HEP 0.1", "1") + " Human Endpoint · " + bot_name,
                 paint(f"{mandate_part} · {count} {_templates_word(count)} · {dispatchers}", "2"),
                 paint(db, "2")]
         lines = [" " + paint(mark, "38;5;214") + "  " + line for mark, line in zip(logo, text)]
