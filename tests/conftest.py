@@ -1,4 +1,4 @@
-"""Общие фикстуры тестов HEP 0.0."""
+"""Общие фикстуры тестов HEP 0.1."""
 from datetime import datetime
 
 import pytest

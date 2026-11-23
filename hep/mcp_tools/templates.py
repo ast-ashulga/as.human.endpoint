@@ -1,8 +1,7 @@
-"""Инструменты MCP: find_templates, get_template, add_template, fork_template (T50; add/fork — not_implemented)."""
+"""Инструменты MCP: find_templates, get_template (T50), add_template, fork_template (T80)."""
 from hep import core
-from hep.errors import HepError
 from hep.mcp_tools import Tool, ToolCtx, ToolResult
-from hep.mcp_tools.common import bool_arg, check_args, int_arg, ok, str_arg, str_list_arg
+from hep.mcp_tools.common import bool_arg, check_args, int_arg, ok, parse_template, str_arg, str_list_arg
 
 _MANDATE = {"type": "string", "description": "Мандат; по умолчанию — мандат сервера."}
 _STRINGS = {"type": "array", "items": {"type": "string"}}
@@ -32,12 +31,19 @@ _ADD_ARGS = {"template", "force", "mandate_id"}
 _FORK_ARGS = {"ref", "changes", "force", "mandate_id"}
 
 
-def _not_implemented(name: str, allowed: set[str]):
-    def handler(conn, args: dict, ctx: ToolCtx) -> ToolResult:
-        check_args(args, allowed)
-        raise HepError("not_implemented", f"{name} в HEP 0.0 не реализован. "
-                                          "Передайте описание задачи прямо в human — черновик создастся там.")
-    return handler
+def _add_template(conn, args: dict, ctx: ToolCtx) -> ToolResult:
+    check_args(args, _ADD_ARGS, required=("template",))
+    return ok(core.add_template(
+        conn, agent_id=ctx.agent_id, template=parse_template(args["template"]),
+        force=bool_arg(args, "force"), mandate_id=str_arg(args, "mandate_id"), cfg=ctx.cfg))
+
+
+def _fork_template(conn, args: dict, ctx: ToolCtx) -> ToolResult:
+    check_args(args, _FORK_ARGS, required=("ref", "changes"))
+    return ok(core.fork_template(
+        conn, agent_id=ctx.agent_id, ref=str_arg(args, "ref"), changes=parse_template(args["changes"]),
+        force=bool_arg(args, "force"), mandate_id=str_arg(args, "mandate_id"), cfg=ctx.cfg))
+
 
 TOOLS: list[Tool] = [
     Tool(
@@ -80,35 +86,49 @@ TOOLS: list[Tool] = [
     ),
     Tool(
         name="add_template",
-        description=("Human Endpoint: добавить шаблон. В HEP 0.0 не реализован — всегда not_implemented; "
-                     "передайте описание задачи прямо в human, черновик создастся там."),
+        description=("Human Endpoint: добавить шаблон-черновик без задачи. Передайте описание на месте (как в human: "
+                     "title, brief, slots, по желанию task_title, input_schema, example_input, description, tags, sla). "
+                     "Черновик приватный, риск, награду и навыки назначает платформа; первую задачу по нему одобрит "
+                     "диспетчер. Если у вас или в каталоге есть похожие шаблоны, черновик не создаётся: ответ содержит "
+                     "кандидатов (similar), берите подходящий или повторите с force: true. Ответ: "
+                     "{template: {ref, status, screened, created} | null, similar: [...], notices}."),
         input_schema={
             "type": "object",
             "properties": {
-                "template": {"oneOf": [{"type": "string"}, {"type": "object"}], "description": "Описание шаблона."},
-                "force": {"type": "boolean", "default": False},
+                "template": {"oneOf": [{"type": "object"}, {"type": "string"}],
+                             "description": "Описание шаблона на месте (объект; объект, сериализованный в строку, "
+                                            "тоже принимается)."},
+                "force": {"type": "boolean", "default": False,
+                          "description": "Создать, даже если найдены похожие шаблоны."},
                 "mandate_id": _MANDATE,
             },
             "required": ["template"],
             "additionalProperties": False,
         },
-        handler=_not_implemented("add_template", _ADD_ARGS),
+        handler=_add_template,
     ),
     Tool(
         name="fork_template",
-        description=("Human Endpoint: форк шаблона с изменениями. В HEP 0.0 не реализован — всегда "
-                     "not_implemented; передайте описание задачи прямо в human."),
+        description=("Human Endpoint: форк шаблона с изменениями — доработать свой шаблон или взять за основу "
+                     "чужой публичный. Свой: следующая версия того же id (patch + 1). Чужой публичный: новый "
+                     "приватный черновик p.<принципал>/… с parent. В любом случае это черновик в песочнице: статус "
+                     "verified, навыки и риск выше R1 не наследуются. Ответ: {template: {ref, status, screened, "
+                     "created, parent?}, similar: [], notices}."),
         input_schema={
             "type": "object",
             "properties": {
                 "ref": {"type": "string", "description": "`id` или `id@version` исходного шаблона."},
-                "changes": {"type": "object", "description": "Изменения поверх шаблона."},
-                "force": {"type": "boolean", "default": False},
+                "changes": {"type": "object",
+                            "description": "Поля описания на месте, которые меняются (title, task_title, brief, "
+                                           "slots, input_schema, example_input, description, tags, sla): значение "
+                                           "заменяет поле целиком, null убирает необязательное поле."},
+                "force": {"type": "boolean", "default": False,
+                          "description": "Принимается для единообразия с add_template; форк похожих не ищет."},
                 "mandate_id": _MANDATE,
             },
             "required": ["ref", "changes"],
             "additionalProperties": False,
         },
-        handler=_not_implemented("fork_template", _FORK_ARGS),
+        handler=_fork_template,
     ),
 ]

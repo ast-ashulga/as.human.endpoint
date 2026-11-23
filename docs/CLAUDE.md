@@ -32,7 +32,7 @@ Decisions marked **принято** in «Решения на ревью» are fi
 ## Keeping docs consistent
 
 - Changing a concept means grepping every doc for it: `README.md` tables, `protocol.md`, `agent-interface.md`, `telegram-bot.md`, `haatpay.md`, `examples.md`, `implementation-plan.md`, `plan/contracts.md`, `plan/coverage.md`, task cards in `plan/tasks/`, `../spec/*.json|yaml`. Cross-doc consistency is what reviews check.
-- Docs must not contradict the invariants listed in the root `CLAUDE.md` (flags off by default, dispatcher actions only in the bot, `not_implemented` tools).
+- Docs must not contradict the invariants listed in the root `CLAUDE.md` (flags off by default, dispatcher actions only in the bot, `add_template` / `fork_template` only create sandboxed drafts).
 - Dated review write-ups (`review-*.md`) are historical records. Don't rewrite them to match later changes; record new findings in a new dated review.
 
 ## Links and paths

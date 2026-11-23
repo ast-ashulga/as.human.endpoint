@@ -4,16 +4,16 @@ title: Поиск похожих шаблонов
 wave: 4
 stage: 7
 lane: templates
-status: todo
+status: done
 model: sonnet
 advisor: false
-owner: ""
-depends_on: [G2]
-files: [hep/similar.py, tests/test_similar.py]
+owner: claude
+depends_on: [T30, T36]
+files: [hep/similar.py, hep/drafts.py, tests/test_similar.py]
 verify: pytest -q tests/test_similar.py
 ---
 
-> **Перед стартом** оркестратор сверяет карточку с журналом G2: этап 7 мог измениться.
+> **Запущено по прямому указанию владельца до закрытия G2** (в чек-листе G2 пройден только #0.0, 2026-11-15); зависимость от G2 снята ради доски. Предпосылка «после живого прогона обоих примеров» не выполнена: владелец принял это решение сам.
 
 ## Цель
 

@@ -108,7 +108,7 @@ def test_list_tools_skeleton(env, cfg):
 def test_server_instructions_verbatim(env, cfg):
     from hep.mcp_server import INSTRUCTIONS
 
-    assert INSTRUCTIONS.startswith("Human Endpoint (HEP 0.0): вызов человека")
+    assert INSTRUCTIONS.startswith("Human Endpoint (HEP 0.1): вызов человека")
     assert INSTRUCTIONS.rstrip().endswith("остаток показывает `get_mandate`.")
     docs = (REPO_ROOT / "docs" / "agent-interface.md").read_text(encoding="utf-8")
     assert "> " + INSTRUCTIONS in docs

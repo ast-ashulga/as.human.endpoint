@@ -2,7 +2,7 @@
 
 _Сгенерировано `python3 docs/plan/board.py` из frontmatter карточек `docs/plan/tasks/`. Руками не править._
 
-**Всего:** ██████████████████░░ 62/68 (91%)
+**Всего:** ███████████████████░ 65/69 (94%)
 
 Легенда: ⬜ todo · 🟦 готова к старту · 🟨 в работе · 🟪 на ревью · ✅ готово · 🟥 заблокирована
 
@@ -14,7 +14,7 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 | Волна 1 — ходячий скелет (этап 1) | `████████████████████ 14/14 (100%)` |
 | Волна 2 — углубление (этапы 2–5) и исправления после прогона | `████████████████████ 38/38 (100%)` |
 | Волна 3 — приёмочные тесты и живой прогон (этапы 2–6) | `██████████████████░░ 9/10 (90%)` |
-| Волна 4 — после живого прогона (этап 7) | `░░░░░░░░░░░░░░░░░░░░ 0/5 (0%)` |
+| Волна 4 — после живого прогона (этап 7) | `██████████░░░░░░░░░░ 3/6 (50%)` |
 
 ## 🟦 Готовы к старту (0)
 
@@ -123,11 +123,12 @@ _Сгенерировано `python3 docs/plan/board.py` из frontmatter кар
 
 | | id | Задача | Модель | Зависит от | Исполнитель |
 | --- | --- | --- | --- | --- | --- |
-| ⬜ | T80 | [add_template и fork_template по задуманному поведению](tasks/T80-add-fork.md) | opus + advisor | G2 | — |
-| ⬜ | T81 | [Поиск похожих шаблонов](tasks/T81-similar.md) | sonnet | G2 | — |
+| ✅ | T80 | [add_template и fork_template по задуманному поведению](tasks/T80-add-fork.md) | opus + advisor | T81, T62, T66 | claude |
+| ✅ | T81 | [Поиск похожих шаблонов](tasks/T81-similar.md) | sonnet | T30, T36 | claude |
 | ⬜ | T82 | [Пополнение кошелька по QR с подтверждением в боте](tasks/T82-topup-qr.md) | sonnet | G2 | — |
 | ⬜ | T83 | [Чеки НПД (демо) при выплате](tasks/T83-npd-receipts.md) | haiku | G2 | — |
 | ⬜ | T84 | [Возврат после выплаты (спор, открытый после settled)](tasks/T84-refund-after-payout.md) | sonnet + advisor | G2 | — |
+| ✅ | T85 | [Версия прототипа 0.1](tasks/T85-version-0-1.md) | sonnet | T80, T81, T70 | claude |
 
 ## Граф зависимостей
 
@@ -201,6 +202,7 @@ flowchart LR
   T82["T82 Пополнение кошелька по QR с подтвержде"]
   T83["T83 Чеки НПД (демо) при выплате"]
   T84["T84 Возврат после выплаты (спор, открытый "]
+  T85["T85 Версия прототипа 0.1"]
   T13 --> G1
   T60 --> G2
   T61 --> G2
@@ -420,11 +422,17 @@ flowchart LR
   T54 --> T71
   T39 --> T72
   T56 --> T72
-  G2 --> T80
-  G2 --> T81
+  T81 --> T80
+  T62 --> T80
+  T66 --> T80
+  T30 --> T81
+  T36 --> T81
   G2 --> T82
   G2 --> T83
   G2 --> T84
+  T80 --> T85
+  T81 --> T85
+  T70 --> T85
   style G1 fill:#c8f7c5
   style G2 fill:#fff3b0
   style T01 fill:#c8f7c5
@@ -488,9 +496,10 @@ flowchart LR
   style T70 fill:#c8f7c5
   style T71 fill:#c8f7c5
   style T72 fill:#c8f7c5
-  style T80 fill:#eeeeee
-  style T81 fill:#eeeeee
+  style T80 fill:#c8f7c5
+  style T81 fill:#c8f7c5
   style T82 fill:#eeeeee
   style T83 fill:#eeeeee
   style T84 fill:#eeeeee
+  style T85 fill:#c8f7c5
 ```

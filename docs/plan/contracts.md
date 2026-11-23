@@ -17,6 +17,7 @@ hep/
 ├── store.py             ← SQLite: DDL, соединение, транзакции, doc, события и доставка, id
 ├── slots.py             ← чистые функции: слоты, when, подстановка, гео, проверка значений
 ├── templates.py         ← база шаблонов: проверка содержимого, загрузка, ссылки, каталог, статистика
+├── similar.py           ← поиск похожих шаблонов для add_template (T81)
 ├── drafts.py            ← описание на месте → черновик: хэш, дубль, имя, оценка, песочница
 ├── moderation.py        ← стоп-лист и очистка подстановок
 ├── stoplist.txt         ← данные стоп-листа
@@ -33,6 +34,7 @@ hep/
 │   ├── timers.py        ← sweep и ленивые таймеры
 │   ├── events.py        ← emit и получатели
 │   ├── views.py         ← представления задачи, списка, мандата
+│   ├── authoring.py     ← add_template, fork_template: черновик без задачи (T80)
 │   ├── executors.py     ← регистрация исполнителя, навыки, псевдоним, роли
 │   └── dispatch.py      ← действия диспетчера (импортирует только бот!)
 ├── mcp_server.py        ← python -m hep.mcp_server: Server, list_tools, call_tool
@@ -590,7 +592,7 @@ def sweep(conn, cfg=None) -> int                                           # tim
 
 **Уточнения по реализации T14 (этап 1).**
 
-- `human()`: `idempotency_key` не передан → ядро само генерирует `uuid.uuid4().hex` (колонка `task.idempotency_key` `NOT NULL`, а MCP-аргумент необязателен; R3). Область идемпотентности — мандат `(mandate_id, idempotency_key)`, не агент. Ключ оплаты ХаатПэй — `pay:<task_id>` (не `task:<id>`; R14). Порядок: проверка конверта (типы) → одна `store.tx`: `mandate.load_checked` → идемпотентность → шаблон → `mandate.check_template` → `input_schema` → `slots.render` → награда → `route_to` → `parent_task` → `mandate.check_budget` → `haatpay.create_payment` → строка `task` → `mandate.reserve` → `events.emit('task.offered')`. Шаг `moderation.check_rendered` (стоп-лист по отрендеренному тексту) в `human()` вызывается (T21): нарушение → `input_rejected`. Шаблон-черновик и описание на месте поддерживаются (T21/T30/T23): чужой или недоступный — `template_not_found`, `blocked` — `template_blocked`, `deprecated` — `template_deprecated`; `not_implemented` остаётся только у `add_template`/`fork_template`.
+- `human()`: `idempotency_key` не передан → ядро само генерирует `uuid.uuid4().hex` (колонка `task.idempotency_key` `NOT NULL`, а MCP-аргумент необязателен; R3). Область идемпотентности — мандат `(mandate_id, idempotency_key)`, не агент. Ключ оплаты ХаатПэй — `pay:<task_id>` (не `task:<id>`; R14). Порядок: проверка конверта (типы) → одна `store.tx`: `mandate.load_checked` → идемпотентность → шаблон → `mandate.check_template` → `input_schema` → `slots.render` → награда → `route_to` → `parent_task` → `mandate.check_budget` → `haatpay.create_payment` → строка `task` → `mandate.reserve` → `events.emit('task.offered')`. Шаг `moderation.check_rendered` (стоп-лист по отрендеренному тексту) в `human()` вызывается (T21): нарушение → `input_rejected`. Шаблон-черновик и описание на месте поддерживаются (T21/T30/T23): чужой или недоступный — `template_not_found`, `blocked` — `template_blocked`, `deprecated` — `template_deprecated`; `not_implemented` до 0.1 отвечали `add_template`/`fork_template`; с T80 они создают черновики (`core/authoring.py`, `drafts.add_inline`/`fork_inline`, `similar.similar`), код ошибки зарезервирован.
 - `cancel_task` допустима и из `pending` (`protocol.md` старше карточки T14); повторная отмена уже отменённой задачи идемпотентна, другое закрытое или сданное состояние → `too_late`.
 - `executor_view(conn, task_id)` и `views.view_for_executor` **не делают авторизации** (R19): они только собирают вид. Бот показывает текст задания только исполнителю, которому оно предложено (`available_tasks` / `eligible_executors`) или которому оно принадлежит (`my_tasks`); «Взять» обязан идти через `core.take` (он проверяет навыки, `route_to`, занятость) и не рендерит детали недоступному. Функции без `cfg` (`get_task`, `cancel_task`, `executor_view`) читают `HEP_*` из окружения.
 - `get_task`/`list_tasks`/`cancel_task` проходят `mandate.load_owned` (R23), а не `load_checked`: отозванный или истёкший мандат не мешает читать и закрывать открытые задачи. `available_tasks` открывает write-транзакцию и стоит O(задач × исполнителей) — для прототипа допустимо.

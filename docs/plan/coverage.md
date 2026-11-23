@@ -12,7 +12,7 @@ _Каждое требование документов → задача, кот
 | 4 | Ревью и мерж | T14, T11, T24 | T61, T13 |
 | 5 | Разовая задача: черновики, одобрение, блокировка | T30, T21, T33, T45, T23, T27 (адресат-диспетчер, порядок `allow_drafts`) | T62 |
 | 6 | Песочница и модерация | T30, T31, T21, T03 | T62 |
-| 7 | Каталог, `not_implemented`, `/verify`, `/deprecate` | T32, T50, T33, T45 | T62 |
+| 7 | Каталог, `add_template`/`fork_template` (0.1; до него `not_implemented`), `/verify`, `/deprecate` | T32, T50, T80, T33, T45 | T62, T80 |
 | 8 | Идемпотентность и порядок проверок | T14, T20, T21 | T63 |
 | 9 | Отмена и сроки | T23, T22, T06 (`deadlines`), T27 (`work_by` закрывает сразу, `hide` адресата) | T63 |
 | 10 | Отказ | T23, T43, T48 (ожидание причины «Другое»: «✖️ Отмена», 10 минут), T37 (R72: отказавшиеся не получают отмену; R73: адресный отказ → `expired`) | T64 |
@@ -48,7 +48,7 @@ _Каждое требование документов → задача, кот
 | 4 | Описание на месте → черновик; точный дубль | T30, T21 |
 | 4 | Стоп-лист на описании и на отрендеренном тексте с экранированием | T31, T03, T21 |
 | 4 | `pending`, `blocked`, автопроверка черновика, адресованного диспетчеру | T21, T23, T33, T27 |
-| 4 | `find_templates`, `get_template`; `add_template`/`fork_template` → `not_implemented`; все десять инструментов | T32, T50 |
+| 4 | `find_templates`, `get_template`; `add_template`/`fork_template` → `not_implemented` (этап 4; с 0.1 — T80); все десять инструментов | T32, T50 |
 | 5 | `init`, `seed-walks`, просмотр | T07, T51 |
 | 5 | Флаги выключены; `description` стартовых ≥ 40 | T01, T04, T67 |
 | 6 | Живой прогон #0.0, #0.1 (Claude Code + Cursor), разовая задача до `verified` | **G2** |
@@ -65,8 +65,8 @@ _Каждое требование документов → задача, кот
 | `human` | T14 → T21 | T08 | T13, T66 |
 | `find_templates` | T32 | T50 | T62, T66 |
 | `get_template` | T32 | T50 | T50 |
-| `add_template` | — (этап 7: T80) | T50 (`not_implemented`) | T62, T66 |
-| `fork_template` | — (этап 7: T80) | T50 (`not_implemented`) | T62 |
+| `add_template` | T80, T81 | T50, T80 | T62, T66 |
+| `fork_template` | T80 | T50, T80 | T62 |
 | `get_task` (`wait_seconds`, `include_photos`) | T14 → T26 | T08 → T50 | T50, T66 |
 | `list_tasks` | T26 | T50 | T66 |
 | `review_task` | T14 → T24 | T08 | T13, T66 |
@@ -120,7 +120,7 @@ _Каждое требование документов → задача, кот
 | `nothing_to_review` | T24 | T24, T64, T66 |
 | `redo_limit` | T24 | T24, T61 |
 | `too_late` | T23, T24 | T23, T63 |
-| `not_implemented` | T50 | T50, T62, T66 |
+| `not_implemented` | T50 (зарезервирован: с T80 ни один инструмент так не отвечает) | — |
 
 ## События (`docs/protocol.md:304-316`)
 
